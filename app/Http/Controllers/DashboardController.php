@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ActuationLog;
 use App\Models\Coop;
 use App\Models\DailyPerformance;
 use App\Models\DeviceStatusLog;
 use App\Models\FeedingLog;
+use App\Models\MqttMessage;
 use App\Models\SensorLog;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -32,7 +32,7 @@ class DashboardController extends Controller
                 'feedingLogs' => [],
                 'dailyPerformance' => [],
                 'deviceStatus' => null,
-                'actuationLogs' => [],
+                'recentMqttMessages' => [],
             ]);
         }
 
@@ -63,8 +63,8 @@ class DashboardController extends Controller
                 'charts',
             ),
             'deviceStatus' => $this->getDeviceStatus($selectedCoopId),
-            'actuationLogs' => Inertia::defer(
-                fn () => $this->getActuationLogs($selectedCoopId, $sevenDaysAgo),
+            'recentMqttMessages' => Inertia::defer(
+                fn () => $this->getRecentMqttMessages($selectedCoopId),
                 'tables',
             ),
         ]);
@@ -191,22 +191,23 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get recent actuation logs (servo/fuzzy logic) for the coop.
+     * Get recent MQTT messages for the coop's topics.
      *
-     * @return array<int, array{id: int, fuzzy_target_g: float, servo_status: string, created_at: string}>
+     * @return array<int, array{id: int, topic: string, payload: string, qos: int, status: string, received_at: string}>
      */
-    private function getActuationLogs(string $coopId, Carbon $since): array
+    private function getRecentMqttMessages(string $coopId): array
     {
-        return ActuationLog::where('coop_id', $coopId)
-            ->where('created_at', '>=', $since)
-            ->orderByDesc('created_at')
-            ->limit(30)
+        return MqttMessage::where('topic', 'like', "%{$coopId}%")
+            ->orderByDesc('received_at')
+            ->limit(20)
             ->get()
-            ->map(fn (ActuationLog $log) => [
-                'id' => $log->id,
-                'fuzzy_target_g' => $log->fuzzy_target_g,
-                'servo_status' => $log->servo_status,
-                'created_at' => $log->created_at->toIso8601String(),
+            ->map(fn (MqttMessage $msg) => [
+                'id' => $msg->id,
+                'topic' => $msg->topic,
+                'payload' => $msg->payload,
+                'qos' => $msg->qos,
+                'status' => $msg->status,
+                'received_at' => $msg->received_at->toIso8601String(),
             ])
             ->all();
     }

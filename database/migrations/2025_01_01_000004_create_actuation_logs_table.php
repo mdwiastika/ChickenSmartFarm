@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -17,8 +18,11 @@ return new class extends Migration
 
             $table->foreign('coop_id')->references('node_id')->on('coops')->onDelete('cascade');
             $table->index('coop_id');
-            $table->index('created_at');
         });
+
+        DB::statement('ALTER TABLE actuation_logs DROP CONSTRAINT actuation_logs_pkey;');
+        DB::statement('ALTER TABLE actuation_logs ADD PRIMARY KEY (id, created_at);');
+        DB::statement("SELECT create_hypertable('actuation_logs', 'created_at');");
     }
 
     public function down(): void

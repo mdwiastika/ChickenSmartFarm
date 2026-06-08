@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -20,8 +21,11 @@ return new class extends Migration
             $table->index('coop_id');
             $table->index('node_id');
             $table->index('connection_status');
-            $table->index('last_seen');
         });
+
+        DB::statement('ALTER TABLE device_status_logs DROP CONSTRAINT device_status_logs_pkey;');
+        DB::statement('ALTER TABLE device_status_logs ADD PRIMARY KEY (id, last_seen);');
+        DB::statement("SELECT create_hypertable('device_status_logs', 'last_seen');");
     }
 
     public function down(): void

@@ -4,11 +4,12 @@ import {
     AlertTriangle,
     ArrowDown,
     ArrowUp,
-    Cpu,
     Droplets,
     Gauge,
+    Moon,
     RefreshCcw,
     Rss,
+    Sun,
     Thermometer,
     TrendingUp,
     Weight,
@@ -16,7 +17,7 @@ import {
     WifiOff,
     Zap,
 } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
     Area,
     AreaChart,
@@ -32,6 +33,7 @@ import {
     YAxis,
 } from 'recharts';
 
+import { useAppearance } from '@/hooks/use-appearance';
 // ─── Types ───────────────────────────────────────────────────────
 interface CoopInfo {
     node_id: string;
@@ -83,11 +85,13 @@ interface DeviceStatus {
     last_seen: string;
 }
 
-interface ActuationLogEntry {
+interface MqttMessageEntry {
     id: number;
-    fuzzy_target_g: number;
-    servo_status: string;
-    created_at: string;
+    topic: string;
+    payload: string;
+    qos: number;
+    status: string;
+    received_at: string;
 }
 
 interface DashboardProps {
@@ -98,15 +102,24 @@ interface DashboardProps {
     feedingLogs: FeedingLogEntry[] | null;
     dailyPerformance: DailyPerformanceEntry[] | null;
     deviceStatus: DeviceStatus | null;
-    actuationLogs: ActuationLogEntry[] | null;
+    recentMqttMessages: MqttMessageEntry[] | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────
 function getTHIStatus(thi: number): { label: string; color: string; bgClass: string } {
-    if (thi <= 74) return { label: 'Nyaman', color: '#10b981', bgClass: 'bg-emerald-500/10 text-emerald-400 ring-emerald-500/20' };
-    if (thi <= 78) return { label: 'Stress Ringan', color: '#f59e0b', bgClass: 'bg-amber-500/10 text-amber-400 ring-amber-500/20' };
-    if (thi <= 82) return { label: 'Stress Sedang', color: '#f97316', bgClass: 'bg-orange-500/10 text-orange-400 ring-orange-500/20' };
-    return { label: 'Stress Berat', color: '#ef4444', bgClass: 'bg-red-500/10 text-red-400 ring-red-500/20' };
+    if (thi <= 74) {
+        return { label: 'Nyaman', color: '#10b981', bgClass: 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400' };
+    }
+
+    if (thi <= 78) {
+        return { label: 'Stress Ringan', color: '#f59e0b', bgClass: 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-400' };
+    }
+
+    if (thi <= 82) {
+        return { label: 'Stress Sedang', color: '#f97316', bgClass: 'bg-orange-500/10 text-orange-700 ring-orange-500/20 dark:text-orange-400' };
+    }
+
+    return { label: 'Stress Berat', color: '#ef4444', bgClass: 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400' };
 }
 
 function formatDateTime(iso: string): string {
@@ -128,17 +141,85 @@ function formatTime(iso: string): string {
 function timeAgo(iso: string): string {
     const diff = Date.now() - new Date(iso).getTime();
     const minutes = Math.floor(diff / 60000);
-    if (minutes < 1) return 'Baru saja';
-    if (minutes < 60) return `${minutes} menit lalu`;
+
+    if (minutes < 1) {
+        return 'Baru saja';
+    }
+
+    if (minutes < 60) {
+        return `${minutes} menit lalu`;
+    }
+
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours} jam lalu`;
+
+    if (hours < 24) {
+        return `${hours} jam lalu`;
+    }
+
     return `${Math.floor(hours / 24)} hari lalu`;
+}
+
+// ─── Theme-aware chart colors ────────────────────────────────────
+function useChartTheme() {
+    const { resolvedAppearance } = useAppearance();
+    const isDark = resolvedAppearance === 'dark';
+
+    return useMemo(
+        () => ({
+            gridStroke: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)',
+            axisLine: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.1)',
+            tickFill: isDark ? '#64748b' : '#94a3b8',
+            legendColor: isDark ? '#94a3b8' : '#64748b',
+            tooltipStyle: {
+                contentStyle: {
+                    background: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.97)',
+                    border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(0,0,0,0.08)',
+                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    fontSize: '12px',
+                    color: isDark ? '#e2e8f0' : '#1e293b',
+                    boxShadow: isDark ? '0 25px 50px -12px rgba(0, 0, 0, 0.5)' : '0 25px 50px -12px rgba(0, 0, 0, 0.15)',
+                },
+                labelStyle: { color: isDark ? '#94a3b8' : '#64748b', fontWeight: 500, marginBottom: '4px' },
+                itemStyle: { padding: '2px 0' },
+            },
+        }),
+        [isDark],
+    );
 }
 
 // ─── Sub-Components ──────────────────────────────────────────────
 
 function SkeletonPulse({ className = '' }: { className?: string }) {
-    return <div className={`animate-pulse rounded-lg bg-white/5 ${className}`} />;
+    return <div className={`animate-pulse rounded-lg bg-slate-200 dark:bg-white/5 ${className}`} />;
+}
+
+function ThemeToggle() {
+    const { appearance, updateAppearance } = useAppearance();
+
+    const cycleTheme = () => {
+        const next = appearance === 'light' ? 'dark' : appearance === 'dark' ? 'system' : 'light';
+        updateAppearance(next);
+    };
+
+    return (
+        <button
+            onClick={cycleTheme}
+            className="rounded-xl border border-slate-200 bg-white/80 p-2 text-slate-600 shadow-sm backdrop-blur-sm transition-all hover:bg-slate-50 hover:shadow-md dark:border-white/[0.08] dark:bg-slate-800/60 dark:text-white/60 dark:hover:bg-slate-700/60"
+            title={`Tema: ${appearance === 'system' ? 'Sistem' : appearance === 'dark' ? 'Gelap' : 'Terang'}`}
+        >
+            {appearance === 'dark' ? (
+                <Moon className="h-4 w-4" />
+            ) : appearance === 'light' ? (
+                <Sun className="h-4 w-4" />
+            ) : (
+                <div className="relative h-4 w-4">
+                    <Sun className="absolute h-4 w-4 opacity-50 dark:opacity-0" />
+                    <Moon className="absolute h-4 w-4 opacity-0 dark:opacity-50" />
+                </div>
+            )}
+        </button>
+    );
 }
 
 function MetricCard({
@@ -159,22 +240,22 @@ function MetricCard({
     accentColor: string;
 }) {
     return (
-        <div className="group relative overflow-hidden rounded-2xl border border-white/[0.06] bg-gradient-to-br from-white/[0.04] to-white/[0.01] p-5 backdrop-blur-xl transition-all duration-300 hover:border-white/[0.12] hover:shadow-lg hover:shadow-black/20">
+        <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 hover:border-slate-300 hover:shadow-md dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl dark:hover:border-white/[0.12] dark:hover:shadow-lg dark:hover:shadow-black/20">
             {/* Accent glow */}
-            <div className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full opacity-20 blur-3xl transition-opacity group-hover:opacity-30" style={{ background: accentColor }} />
+            <div className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full opacity-10 blur-3xl transition-opacity group-hover:opacity-20 dark:opacity-20 dark:group-hover:opacity-30" style={{ background: accentColor }} />
 
             <div className="relative flex items-start justify-between">
                 <div className="space-y-2">
-                    <p className="text-xs font-medium tracking-wider text-white/40 uppercase">{label}</p>
+                    <p className="text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/40">{label}</p>
                     <div className="flex items-baseline gap-1.5">
-                        <span className="text-3xl font-bold tracking-tight text-white">{value}</span>
-                        <span className="text-sm font-medium text-white/40">{unit}</span>
+                        <span className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">{value}</span>
+                        <span className="text-sm font-medium text-slate-400 dark:text-white/40">{unit}</span>
                     </div>
                     {subtitle && (
                         <div className="flex items-center gap-1.5">
-                            {trend === 'up' && <ArrowUp className="h-3.5 w-3.5 text-emerald-400" />}
-                            {trend === 'down' && <ArrowDown className="h-3.5 w-3.5 text-red-400" />}
-                            <p className="text-xs text-white/50">{subtitle}</p>
+                            {trend === 'up' && <ArrowUp className="h-3.5 w-3.5 text-emerald-500" />}
+                            {trend === 'down' && <ArrowDown className="h-3.5 w-3.5 text-red-500" />}
+                            <p className="text-xs text-slate-500 dark:text-white/50">{subtitle}</p>
                         </div>
                     )}
                 </div>
@@ -188,14 +269,15 @@ function MetricCard({
 
 function ConnectionBadge({ status }: { status: DeviceStatus | null }) {
     const isOnline = status?.connection_status === 'online';
+
     return (
-        <div className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium ring-1 ring-inset ${isOnline ? 'bg-emerald-500/10 text-emerald-400 ring-emerald-500/20' : 'bg-red-500/10 text-red-400 ring-red-500/20'}`}>
-            <span className={`relative flex h-2 w-2`}>
+        <div className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium ring-1 ring-inset ${isOnline ? 'bg-emerald-500/10 text-emerald-600 ring-emerald-500/20 dark:text-emerald-400' : 'bg-red-500/10 text-red-600 ring-red-500/20 dark:text-red-400'}`}>
+            <span className="relative flex h-2 w-2">
                 {isOnline && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
-                <span className={`relative inline-flex h-2 w-2 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                <span className={`relative inline-flex h-2 w-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-red-500'}`} />
             </span>
             {isOnline ? 'Online' : 'Offline'}
-            {status && <span className="text-white/30">· {timeAgo(status.last_seen)}</span>}
+            {status && <span className="text-slate-400 dark:text-white/30">· {timeAgo(status.last_seen)}</span>}
         </div>
     );
 }
@@ -209,16 +291,19 @@ function CoopSelector({
     selected: string | null;
     onChange: (nodeId: string) => void;
 }) {
-    if (coops.length <= 1) return null;
+    if (coops.length <= 1) {
+        return null;
+    }
+
     return (
         <select
             id="coop-selector"
             value={selected ?? ''}
             onChange={(e) => onChange(e.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-sm text-white/80 backdrop-blur-sm transition-colors focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-none"
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 shadow-sm transition-colors focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-none dark:border-white/[0.08] dark:bg-slate-800/60 dark:text-white/80 dark:shadow-none dark:backdrop-blur-sm"
         >
             {coops.map((coop) => (
-                <option key={coop.node_id} value={coop.node_id} className="bg-[#0f1729] text-white">
+                <option key={coop.node_id} value={coop.node_id} className="bg-white text-slate-900 dark:bg-[#0f1729] dark:text-white">
                     {coop.coop_name}
                 </option>
             ))}
@@ -226,20 +311,9 @@ function CoopSelector({
     );
 }
 
-// Chart tooltip styling
-const chartTooltipStyle = {
-    contentStyle: {
-        background: 'rgba(15, 23, 42, 0.95)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: '12px',
-        padding: '12px 16px',
-        fontSize: '12px',
-        color: '#e2e8f0',
-        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-    },
-    labelStyle: { color: '#94a3b8', fontWeight: 500, marginBottom: '4px' },
-    itemStyle: { padding: '2px 0' },
-};
+// ─── Shared panel class ──────────────────────────────────────────
+const panelClass = 'rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl';
+const subPanelClass = 'rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]';
 
 // ─── Main Dashboard ──────────────────────────────────────────────
 export default function Dashboard({
@@ -250,9 +324,10 @@ export default function Dashboard({
     feedingLogs,
     dailyPerformance,
     deviceStatus,
-    actuationLogs,
+    recentMqttMessages,
 }: DashboardProps) {
     const [activeChartTab, setActiveChartTab] = useState<'sensor' | 'performance'>('sensor');
+    const chart = useChartTheme();
 
     // Auto-refresh every 30 seconds for near-real-time monitoring
     usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus'] });
@@ -269,26 +344,34 @@ export default function Dashboard({
 
     const isEmpty = coops.length === 0;
 
+    // Shared tick formatter
+    const timeTick = (v: string) => {
+        const d = new Date(v);
+
+        return `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:00`;
+    };
+
     return (
         <>
             <Head title="Dashboard - Smart Farming" />
 
-            <div className="min-h-screen bg-[#0a0e1a]">
+            <div className="min-h-screen bg-slate-50 transition-colors dark:bg-[#0a0e1a]">
                 {/* Header area */}
                 <div className="px-4 pt-6 pb-4 sm:px-6 lg:px-8">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <h1 className="text-2xl font-bold tracking-tight text-white">
-                                🐔 Smart Farming Dashboard
+                            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                                Dashboard
                             </h1>
                             {selectedCoopInfo && (
-                                <p className="mt-1 text-sm text-white/40">
+                                <p className="mt-1 text-sm text-slate-500 dark:text-white/40">
                                     {selectedCoopInfo.coop_name} · Populasi {selectedCoopInfo.population.toLocaleString('id-ID')} ekor · Umur{' '}
-                                    <span className="font-semibold text-sky-400">{selectedCoopInfo.chicken_age_days} hari</span>
+                                    <span className="font-semibold text-sky-600 dark:text-sky-400">{selectedCoopInfo.chicken_age_days} hari</span>
                                 </p>
                             )}
                         </div>
                         <div className="flex items-center gap-3">
+                            <ThemeToggle />
                             <ConnectionBadge status={deviceStatus} />
                             <CoopSelector coops={coops} selected={selectedCoop} onChange={handleCoopChange} />
                         </div>
@@ -297,11 +380,11 @@ export default function Dashboard({
 
                 {isEmpty ? (
                     <div className="flex flex-col items-center justify-center px-6 py-32 text-center">
-                        <div className="rounded-2xl bg-white/[0.03] p-6 ring-1 ring-white/[0.06]">
-                            <Rss className="mx-auto h-12 w-12 text-white/20" />
+                        <div className="rounded-2xl bg-slate-100 p-6 ring-1 ring-slate-200 dark:bg-slate-800/50 dark:ring-white/[0.06]">
+                            <Rss className="mx-auto h-12 w-12 text-slate-300 dark:text-white/20" />
                         </div>
-                        <h2 className="mt-6 text-lg font-semibold text-white/60">Belum Ada Kandang</h2>
-                        <p className="mt-2 max-w-sm text-sm text-white/30">
+                        <h2 className="mt-6 text-lg font-semibold text-slate-600 dark:text-white/60">Belum Ada Kandang</h2>
+                        <p className="mt-2 max-w-sm text-sm text-slate-400 dark:text-white/30">
                             Hubungkan perangkat ESP32 Anda untuk mulai monitoring kandang ayam secara real-time.
                         </p>
                     </div>
@@ -371,15 +454,15 @@ export default function Dashboard({
                         )}
 
                         {/* ───── Chart Area ───── */}
-                        <div className="rounded-2xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-white/[0.01] p-6 backdrop-blur-xl">
+                        <div className={panelClass}>
                             <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                                <h2 className="text-lg font-semibold text-white">Tren Historis — 7 Hari Terakhir</h2>
-                                <div className="inline-flex rounded-xl bg-white/[0.04] p-1 ring-1 ring-white/[0.06]">
+                                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Tren Historis — 7 Hari Terakhir</h2>
+                                <div className="inline-flex rounded-xl bg-slate-100 p-1 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]">
                                     {(['sensor', 'performance'] as const).map((tab) => (
                                         <button
                                             key={tab}
                                             onClick={() => setActiveChartTab(tab)}
-                                            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${activeChartTab === tab ? 'bg-sky-500/20 text-sky-400 shadow-sm' : 'text-white/40 hover:text-white/60'}`}
+                                            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${activeChartTab === tab ? 'bg-white text-sky-600 shadow-sm dark:bg-sky-500/20 dark:text-sky-400' : 'text-slate-400 hover:text-slate-600 dark:text-white/40 dark:hover:text-white/60'}`}
                                         >
                                             {tab === 'sensor' ? 'Sensor & Pakan' : 'Performa Harian'}
                                         </button>
@@ -392,7 +475,7 @@ export default function Dashboard({
                                     <div className="grid gap-6 lg:grid-cols-2">
                                         {/* Temperature & Humidity Chart */}
                                         <div>
-                                            <p className="mb-3 text-xs font-medium tracking-wider text-white/30 uppercase">
+                                            <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                                 Suhu & Kelembapan
                                             </p>
                                             <ResponsiveContainer width="100%" height={280}>
@@ -407,23 +490,12 @@ export default function Dashboard({
                                                             <stop offset="100%" stopColor="#06b6d4" stopOpacity={0} />
                                                         </linearGradient>
                                                     </defs>
-                                                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                                                    <XAxis
-                                                        dataKey="time"
-                                                        tick={{ fill: '#64748b', fontSize: 10 }}
-                                                        axisLine={{ stroke: 'rgba(255,255,255,0.06)' }}
-                                                        tickLine={false}
-                                                        tickFormatter={(v: string) => {
-                                                            const d = new Date(v);
-                                                            return `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:00`;
-                                                        }}
-                                                        interval="preserveStartEnd"
-                                                        minTickGap={60}
-                                                    />
-                                                    <YAxis yAxisId="temp" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
-                                                    <YAxis yAxisId="hum" orientation="right" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} domain={[40, 100]} />
-                                                    <Tooltip {...chartTooltipStyle} />
-                                                    <Legend wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }} />
+                                                    <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
+                                                    <XAxis dataKey="time" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={{ stroke: chart.axisLine }} tickLine={false} tickFormatter={timeTick} interval="preserveStartEnd" minTickGap={60} />
+                                                    <YAxis yAxisId="temp" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
+                                                    <YAxis yAxisId="hum" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={[40, 100]} />
+                                                    <Tooltip {...chart.tooltipStyle} />
+                                                    <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                     <Area yAxisId="temp" type="monotone" dataKey="temperature" name="Suhu (°C)" stroke="#f97316" fill="url(#tempGrad)" strokeWidth={2} dot={false} />
                                                     <Area yAxisId="hum" type="monotone" dataKey="humidity" name="Kelembapan (%)" stroke="#06b6d4" fill="url(#humGrad)" strokeWidth={2} dot={false} />
                                                 </AreaChart>
@@ -432,28 +504,17 @@ export default function Dashboard({
 
                                         {/* THI & Feed Weight Chart */}
                                         <div>
-                                            <p className="mb-3 text-xs font-medium tracking-wider text-white/30 uppercase">
+                                            <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                                 THI Index & Sisa Pakan
                                             </p>
                                             <ResponsiveContainer width="100%" height={280}>
                                                 <LineChart data={sensorHistory}>
-                                                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                                                    <XAxis
-                                                        dataKey="time"
-                                                        tick={{ fill: '#64748b', fontSize: 10 }}
-                                                        axisLine={{ stroke: 'rgba(255,255,255,0.06)' }}
-                                                        tickLine={false}
-                                                        tickFormatter={(v: string) => {
-                                                            const d = new Date(v);
-                                                            return `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:00`;
-                                                        }}
-                                                        interval="preserveStartEnd"
-                                                        minTickGap={60}
-                                                    />
-                                                    <YAxis yAxisId="thi" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                                                    <YAxis yAxisId="feed" orientation="right" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                                                    <Tooltip {...chartTooltipStyle} />
-                                                    <Legend wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }} />
+                                                    <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
+                                                    <XAxis dataKey="time" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={{ stroke: chart.axisLine }} tickLine={false} tickFormatter={timeTick} interval="preserveStartEnd" minTickGap={60} />
+                                                    <YAxis yAxisId="thi" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                    <YAxis yAxisId="feed" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                    <Tooltip {...chart.tooltipStyle} />
+                                                    <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                     <Line yAxisId="thi" type="monotone" dataKey="thi_value" name="THI" stroke="#8b5cf6" strokeWidth={2} dot={false} />
                                                     <Line yAxisId="feed" type="monotone" dataKey="feed_weight" name="Pakan (kg)" stroke="#10b981" strokeWidth={2} dot={false} />
                                                 </LineChart>
@@ -470,17 +531,17 @@ export default function Dashboard({
                                 <div className="grid gap-6 lg:grid-cols-2">
                                     {/* FCR & Weight Chart */}
                                     <div>
-                                        <p className="mb-3 text-xs font-medium tracking-wider text-white/30 uppercase">
+                                        <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                             FCR & Berat Badan
                                         </p>
                                         <ResponsiveContainer width="100%" height={280}>
                                             <LineChart data={dailyPerformance}>
-                                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                                                <XAxis dataKey="date" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
-                                                <YAxis yAxisId="fcr" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} label={{ value: 'FCR', angle: -90, position: 'insideLeft', fill: '#64748b', fontSize: 10 }} />
-                                                <YAxis yAxisId="weight" orientation="right" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} label={{ value: 'kg', angle: 90, position: 'insideRight', fill: '#64748b', fontSize: 10 }} />
-                                                <Tooltip {...chartTooltipStyle} />
-                                                <Legend wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }} />
+                                                <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
+                                                <XAxis dataKey="date" tick={{ fill: chart.tickFill, fontSize: 11 }} axisLine={false} tickLine={false} />
+                                                <YAxis yAxisId="fcr" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} label={{ value: 'FCR', angle: -90, position: 'insideLeft', fill: chart.tickFill, fontSize: 10 }} />
+                                                <YAxis yAxisId="weight" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} label={{ value: 'kg', angle: 90, position: 'insideRight', fill: chart.tickFill, fontSize: 10 }} />
+                                                <Tooltip {...chart.tooltipStyle} />
+                                                <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                 <Line yAxisId="fcr" type="monotone" dataKey="fcr" name="FCR" stroke="#f59e0b" strokeWidth={2.5} dot={{ r: 3, fill: '#f59e0b' }} />
                                                 <Line yAxisId="weight" type="monotone" dataKey="average_weight" name="BB Rata-rata (kg)" stroke="#06b6d4" strokeWidth={2.5} dot={{ r: 3, fill: '#06b6d4' }} />
                                             </LineChart>
@@ -489,17 +550,17 @@ export default function Dashboard({
 
                                     {/* Feed & Mortality Chart */}
                                     <div>
-                                        <p className="mb-3 text-xs font-medium tracking-wider text-white/30 uppercase">
+                                        <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                             Total Pakan & Mortalitas
                                         </p>
                                         <ResponsiveContainer width="100%" height={280}>
                                             <BarChart data={dailyPerformance}>
-                                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                                                <XAxis dataKey="date" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
-                                                <YAxis yAxisId="feed" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                                                <YAxis yAxisId="mortality" orientation="right" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                                                <Tooltip {...chartTooltipStyle} />
-                                                <Legend wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }} />
+                                                <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
+                                                <XAxis dataKey="date" tick={{ fill: chart.tickFill, fontSize: 11 }} axisLine={false} tickLine={false} />
+                                                <YAxis yAxisId="feed" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                <YAxis yAxisId="mortality" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                <Tooltip {...chart.tooltipStyle} />
+                                                <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                 <Bar yAxisId="feed" dataKey="total_feed" name="Total Pakan (kg)" fill="#10b981" radius={[4, 4, 0, 0]} opacity={0.8} />
                                                 <Line yAxisId="mortality" type="monotone" dataKey="mortality" name="Mortalitas (%)" stroke="#ef4444" strokeWidth={2} dot={{ r: 3, fill: '#ef4444' }} />
                                             </BarChart>
@@ -517,37 +578,37 @@ export default function Dashboard({
                         {/* ───── Data Tables ───── */}
                         <div className="grid gap-6 lg:grid-cols-2">
                             {/* Feeding Log Table */}
-                            <div className="rounded-2xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-white/[0.01] p-6 backdrop-blur-xl">
+                            <div className={panelClass}>
                                 <div className="mb-4 flex items-center justify-between">
-                                    <h3 className="text-base font-semibold text-white">Log Pemberian Pakan</h3>
-                                    <span className="text-xs text-white/30">7 hari terakhir</span>
+                                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">Log Pemberian Pakan</h3>
+                                    <span className="text-xs text-slate-400 dark:text-white/30">7 hari terakhir</span>
                                 </div>
                                 {feedingLogs ? (
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-left text-sm">
                                             <thead>
-                                                <tr className="border-b border-white/[0.06]">
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-white/30 uppercase">Waktu</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-white/30 uppercase">Target</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-white/30 uppercase">Aktual</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-white/30 uppercase">Waste</th>
-                                                    <th className="pb-3 text-xs font-medium tracking-wider text-white/30 uppercase">Status</th>
+                                                <tr className="border-b border-slate-100 dark:border-white/[0.06]">
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waktu</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Target</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Aktual</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waste</th>
+                                                    <th className="pb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Status</th>
                                                 </tr>
                                             </thead>
-                                            <tbody className="divide-y divide-white/[0.04]">
+                                            <tbody className="divide-y divide-slate-50 dark:divide-white/[0.04]">
                                                 {feedingLogs.slice(0, 10).map((log) => (
-                                                    <tr key={log.id} className="transition-colors hover:bg-white/[0.02]">
-                                                        <td className="py-3 pr-4 text-xs text-white/60">{formatDateTime(log.timestamp)}</td>
-                                                        <td className="py-3 pr-4 font-medium text-white/80">{log.target_feed.toFixed(1)} kg</td>
-                                                        <td className="py-3 pr-4 font-medium text-white/80">{log.actual_feed.toFixed(1)} kg</td>
-                                                        <td className="py-3 pr-4 text-amber-400/80">{log.feed_waste.toFixed(1)} kg</td>
+                                                    <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                                                        <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
+                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.target_feed.toFixed(1)} kg</td>
+                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.actual_feed.toFixed(1)} kg</td>
+                                                        <td className="py-3 pr-4 text-amber-600 dark:text-amber-400/80">{log.feed_waste.toFixed(1)} kg</td>
                                                         <td className="py-3">
                                                             <span
                                                                 className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${log.status === 'Completed'
-                                                                    ? 'bg-emerald-500/10 text-emerald-400 ring-emerald-500/20'
+                                                                    ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400'
                                                                     : log.status === 'Partial'
-                                                                        ? 'bg-amber-500/10 text-amber-400 ring-amber-500/20'
-                                                                        : 'bg-red-500/10 text-red-400 ring-red-500/20'
+                                                                        ? 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-400'
+                                                                        : 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400'
                                                                     }`}
                                                             >
                                                                 {log.status}
@@ -567,41 +628,41 @@ export default function Dashboard({
                                 )}
                             </div>
 
-                            {/* Device Status & Actuation Logs */}
+                            {/* Device Status & MQTT Messages */}
                             <div className="space-y-6">
                                 {/* Device Info Card */}
-                                <div className="rounded-2xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-white/[0.01] p-6 backdrop-blur-xl">
-                                    <h3 className="mb-4 text-base font-semibold text-white">Status Perangkat</h3>
+                                <div className={panelClass}>
+                                    <h3 className="mb-4 text-base font-semibold text-slate-900 dark:text-white">Status Perangkat</h3>
                                     {deviceStatus ? (
                                         <div className="grid grid-cols-3 gap-4">
-                                            <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+                                            <div className={subPanelClass}>
                                                 <div className="flex items-center gap-2">
                                                     {deviceStatus.connection_status === 'online' ? (
-                                                        <Wifi className="h-4 w-4 text-emerald-400" />
+                                                        <Wifi className="h-4 w-4 text-emerald-500" />
                                                     ) : (
-                                                        <WifiOff className="h-4 w-4 text-red-400" />
+                                                        <WifiOff className="h-4 w-4 text-red-500" />
                                                     )}
-                                                    <span className="text-xs text-white/40">Koneksi</span>
+                                                    <span className="text-xs text-slate-400 dark:text-white/40">Koneksi</span>
                                                 </div>
-                                                <p className="mt-1 text-sm font-semibold text-white capitalize">
+                                                <p className="mt-1 text-sm font-semibold text-slate-800 capitalize dark:text-white">
                                                     {deviceStatus.connection_status}
                                                 </p>
                                             </div>
-                                            <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+                                            <div className={subPanelClass}>
                                                 <div className="flex items-center gap-2">
-                                                    <Zap className="h-4 w-4 text-amber-400" />
-                                                    <span className="text-xs text-white/40">Daya</span>
+                                                    <Zap className="h-4 w-4 text-amber-500" />
+                                                    <span className="text-xs text-slate-400 dark:text-white/40">Daya</span>
                                                 </div>
-                                                <p className="mt-1 text-sm font-semibold text-white">
+                                                <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-white">
                                                     {deviceStatus.power_status}
                                                 </p>
                                             </div>
-                                            <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+                                            <div className={subPanelClass}>
                                                 <div className="flex items-center gap-2">
-                                                    <RefreshCcw className="h-4 w-4 text-sky-400" />
-                                                    <span className="text-xs text-white/40">Terakhir</span>
+                                                    <RefreshCcw className="h-4 w-4 text-sky-500" />
+                                                    <span className="text-xs text-slate-400 dark:text-white/40">Terakhir</span>
                                                 </div>
-                                                <p className="mt-1 text-sm font-semibold text-white">
+                                                <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-white">
                                                     {timeAgo(deviceStatus.last_seen)}
                                                 </p>
                                             </div>
@@ -611,35 +672,30 @@ export default function Dashboard({
                                     )}
                                 </div>
 
-                                {/* Actuation Logs */}
-                                <div className="rounded-2xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-white/[0.01] p-6 backdrop-blur-xl">
+                                {/* MQTT Messages */}
+                                <div className={panelClass}>
                                     <div className="mb-4 flex items-center justify-between">
-                                        <h3 className="text-base font-semibold text-white">Log Aktuasi Servo</h3>
-                                        <Cpu className="h-4 w-4 text-white/20" />
+                                        <h3 className="text-base font-semibold text-slate-900 dark:text-white">Pesan MQTT Terbaru</h3>
+                                        <Rss className="h-4 w-4 text-slate-300 dark:text-white/20" />
                                     </div>
-                                    {actuationLogs ? (
-                                        <div className="max-h-[280px] space-y-2 overflow-y-auto pr-1">
-                                            {actuationLogs.slice(0, 10).map((log) => (
+                                    {recentMqttMessages ? (
+                                        <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
+                                            {recentMqttMessages.slice(0, 8).map((msg) => (
                                                 <div
-                                                    key={log.id}
-                                                    className="flex items-center justify-between rounded-lg bg-white/[0.02] px-4 py-3 ring-1 ring-white/[0.04] transition-colors hover:bg-white/[0.04]"
+                                                    key={msg.id}
+                                                    className="rounded-lg bg-slate-50 p-3 ring-1 ring-slate-100 transition-colors hover:bg-slate-100/80 dark:bg-slate-800/40 dark:ring-white/[0.04] dark:hover:bg-slate-700/40"
                                                 >
-                                                    <div className="flex items-center gap-3">
-                                                        <div className={`h-2.5 w-2.5 rounded-full ${log.servo_status === 'Terbuka' ? 'bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.4)]' : 'bg-white/20'}`} />
-                                                        <div>
-                                                            <p className="text-sm font-medium text-white/80">
-                                                                Servo{' '}
-                                                                <span className={log.servo_status === 'Terbuka' ? 'text-emerald-400' : 'text-white/40'}>
-                                                                    {log.servo_status}
-                                                                </span>
-                                                            </p>
-                                                            <p className="text-xs text-white/30">{formatDateTime(log.created_at)}</p>
-                                                        </div>
+                                                    <div className="flex items-center justify-between">
+                                                        <code className="text-xs font-medium text-sky-600 dark:text-sky-400/80">
+                                                            {msg.topic.split('/').slice(-2).join('/')}
+                                                        </code>
+                                                        <span className="text-[10px] text-slate-400 dark:text-white/25">
+                                                            QoS {msg.qos} · {formatTime(msg.received_at)}
+                                                        </span>
                                                     </div>
-                                                    <div className="text-right">
-                                                        <p className="text-sm font-semibold text-amber-400/90">{log.fuzzy_target_g.toFixed(1)}g</p>
-                                                        <p className="text-[10px] text-white/25">Target Fuzzy</p>
-                                                    </div>
+                                                    <p className="mt-1 truncate font-mono text-xs text-slate-500 dark:text-white/40">
+                                                        {msg.payload.length > 80 ? msg.payload.slice(0, 80) + '...' : msg.payload}
+                                                    </p>
                                                 </div>
                                             ))}
                                         </div>
