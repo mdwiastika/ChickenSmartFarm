@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { BookOpen, FolderGit2, LayoutGrid } from 'lucide-react';
+import { BookOpen, FolderGit2, LayoutGrid, Sliders, LineChart } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavFooter } from '@/components/nav-footer';
 import { NavMain } from '@/components/nav-main';
@@ -15,6 +15,8 @@ import {
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { index as coopIndex } from '@/actions/App/Http/Controllers/CoopController';
+import { index as fuzzyRuleIndex } from '@/actions/App/Http/Controllers/FuzzyRuleController';
+import { index as fcrReportIndex } from '@/actions/App/Http/Controllers/FcrReportController';
 import type { NavItem } from '@/types';
 
 const mainNavItems: NavItem[] = [
@@ -27,6 +29,16 @@ const mainNavItems: NavItem[] = [
         title: 'Manajemen Kandang',
         href: coopIndex.url(),
         icon: BookOpen,
+    },
+    {
+        title: 'Rule Base Fuzzy',
+        href: fuzzyRuleIndex.url(),
+        icon: Sliders,
+    },
+    {
+        title: 'Laporan FCR',
+        href: fcrReportIndex.url(),
+        icon: LineChart,
     },
 ];
 

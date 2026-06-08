@@ -1,8 +1,27 @@
-import { Head, Link } from '@inertiajs/react';
-import { router } from '@inertiajs/react';
-import { Plus, Edit, Trash2 } from 'lucide-react';
-import { create as coopCreate, edit as coopEdit, destroy as coopDestroy } from '@/actions/App/Http/Controllers/CoopController';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Edit, Plus, Trash2 } from 'lucide-react';
+import {
+    create as coopCreate,
+    edit as coopEdit,
+    destroy as coopDestroy,
+    index as coopIndex,
+    store as coopStore,
+    update as coopUpdate,
+} from '@/actions/App/Http/Controllers/CoopController';
+import DebouncedSearch from '@/components/DebouncedSearch';
+import Pagination from '@/components/Pagination';
+import { useState } from 'react';
 
 interface CoopInfo {
     node_id: string;
@@ -11,15 +30,89 @@ interface CoopInfo {
     start_date: string;
 }
 
+interface PaginatedCoops {
+    data: CoopInfo[];
+    links: Array<{ url: string | null; label: string; active: boolean }>;
+    from: number;
+    to: number;
+    total: number;
+}
+
 interface Props {
-    coops: CoopInfo[];
+    coops: PaginatedCoops;
+    filters: {
+        search: string | null;
+    };
     success?: string;
 }
 
-export default function CoopsIndex({ coops, success }: Props) {
+export default function CoopsIndex({ coops, filters, success }: Props) {
+    const [isOpen, setIsOpen] = useState(false);
+    const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
+
+    const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
+        node_id: '',
+        coop_name: '',
+        population: 0,
+        start_date: '',
+    });
+
     const handleDelete = (id: string) => {
         if (confirm('Apakah Anda yakin ingin menghapus kandang ini? Data terkait akan ikut terhapus.')) {
-            router.delete(coopDestroy.url(id));
+            router.delete(coopDestroy.url(id), {
+                preserveScroll: true,
+            });
+        }
+    };
+
+    const handleSearchChange = (value: string) => {
+        router.get(
+            coopIndex.url(),
+            { search: value },
+            {
+                preserveState: true,
+                replace: true,
+            }
+        );
+    };
+
+    const handleCreateOpen = () => {
+        reset();
+        clearErrors();
+        setEditCoop(null);
+        setIsOpen(true);
+    };
+
+    const handleEditOpen = (coop: CoopInfo) => {
+        clearErrors();
+        setEditCoop(coop);
+        // Format date string to YYYY-MM-DD for date input
+        const dateOnly = coop.start_date ? coop.start_date.split('T')[0] : '';
+        setData({
+            node_id: coop.node_id,
+            coop_name: coop.coop_name,
+            population: coop.population,
+            start_date: dateOnly,
+        });
+        setIsOpen(true);
+    };
+
+    const handleSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (editCoop) {
+            put(coopUpdate.url(editCoop.node_id), {
+                onSuccess: () => {
+                    setIsOpen(false);
+                    reset();
+                },
+            });
+        } else {
+            post(coopStore.url(), {
+                onSuccess: () => {
+                    setIsOpen(false);
+                    reset();
+                },
+            });
         }
     };
 
@@ -27,68 +120,246 @@ export default function CoopsIndex({ coops, success }: Props) {
         <>
             <Head title="Manajemen Kandang" />
 
-            <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-                <div className="flex items-center justify-between mb-6">
+            <div className="w-full px-8 py-6 space-y-6">
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-bold tracking-tight text-foreground">Daftar Kandang</h1>
-                        <p className="mt-1 text-sm text-muted-foreground">Kelola data perangkat ESP32 dan kandang ayam Anda.</p>
+                        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                            Manajemen Kandang
+                        </h1>
+                        <p className="mt-1 text-sm text-slate-500 dark:text-white/40">
+                            Kelola data perangkat ESP32 dan kandang ayam Anda secara real-time.
+                        </p>
                     </div>
-                    <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground">
-                        <Link href={coopCreate.url()}>
-                            <Plus className="mr-2 h-4 w-4" />
-                            Tambah Kandang
-                        </Link>
+                    <Button
+                        onClick={handleCreateOpen}
+                        className="bg-sky-600 hover:bg-sky-700 text-white dark:bg-sky-500 dark:hover:bg-sky-600"
+                    >
+                        <Plus className="mr-2 h-4 w-4" />
+                        Tambah Kandang
                     </Button>
                 </div>
 
                 {success && (
-                    <div className="mb-4 rounded-md bg-emerald-50 p-4 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800">
+                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 p-4">
                         <p className="text-sm font-medium text-emerald-800 dark:text-emerald-400">{success}</p>
                     </div>
                 )}
 
-                <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-                    <table className="min-w-full divide-y divide-border">
-                        <thead className="bg-muted/50">
-                            <tr>
-                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Nama Kandang</th>
-                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Node ID (MAC)</th>
-                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Populasi</th>
-                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">Tanggal Mulai</th>
-                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border bg-card">
-                            {coops.length > 0 ? (
-                                coops.map((coop) => (
-                                    <tr key={coop.node_id} className="transition-colors hover:bg-muted/50">
-                                        <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-foreground">{coop.coop_name}</td>
-                                        <td className="whitespace-nowrap px-6 py-4 text-sm font-mono text-muted-foreground">{coop.node_id}</td>
-                                        <td className="whitespace-nowrap px-6 py-4 text-sm text-foreground">{coop.population.toLocaleString('id-ID')} ekor</td>
-                                        <td className="whitespace-nowrap px-6 py-4 text-sm text-foreground">{new Date(coop.start_date).toLocaleDateString('id-ID')}</td>
-                                        <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-medium">
-                                            <div className="flex justify-end gap-3">
-                                                <Link href={coopEdit.url(coop.node_id)} className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300">
-                                                    <Edit className="h-4 w-4" />
-                                                </Link>
-                                                <button onClick={() => handleDelete(coop.node_id)} className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300">
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
-                                            </div>
+                {/* Table & Controls Card */}
+                <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl overflow-hidden">
+                    {/* Toolbar */}
+                    <div className="flex flex-col sm:flex-row gap-4 justify-between items-center p-6 border-b border-slate-100 dark:border-white/[0.06]">
+                        <DebouncedSearch
+                            value={filters.search ?? ''}
+                            onChange={handleSearchChange}
+                            placeholder="Cari kandang (Nama atau MAC)..."
+                            className="w-full sm:max-w-xs"
+                        />
+                    </div>
+
+                    {/* Table Area */}
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead>
+                                <tr className="border-b border-slate-200 dark:border-white/[0.06] bg-slate-50/50 dark:bg-slate-800/30">
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Nama Kandang
+                                    </th>
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Node ID (MAC Address)
+                                    </th>
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Populasi
+                                    </th>
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Tanggal Mulai
+                                    </th>
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                                        Aksi
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                                {coops.data.length > 0 ? (
+                                    coops.data.map((coop) => (
+                                        <tr
+                                            key={coop.node_id}
+                                            className="transition-colors hover:bg-slate-50/60 dark:hover:bg-slate-800/20"
+                                        >
+                                            <td className="px-6 py-4 text-sm font-medium text-slate-900 dark:text-white">
+                                                {coop.coop_name}
+                                            </td>
+                                            <td className="px-6 py-4 text-sm font-mono text-slate-500 dark:text-slate-400">
+                                                <span className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-300 ring-1 ring-inset ring-slate-600/10 dark:ring-white/10">
+                                                    {coop.node_id}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
+                                                <span className="inline-flex items-center rounded-full bg-sky-50 dark:bg-sky-950/40 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-400 ring-1 ring-inset ring-sky-700/10 dark:ring-sky-400/20">
+                                                    {coop.population.toLocaleString('id-ID')} ekor
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
+                                                {new Date(coop.start_date).toLocaleDateString('id-ID', {
+                                                    day: 'numeric',
+                                                    month: 'long',
+                                                    year: 'numeric',
+                                                })}
+                                            </td>
+                                            <td className="px-6 py-4 text-sm text-right">
+                                                <div className="flex justify-end gap-2">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        onClick={() => handleEditOpen(coop)}
+                                                        className="h-8 w-8 text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400"
+                                                    >
+                                                        <Edit className="h-4 w-4" />
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        onClick={() => handleDelete(coop.node_id)}
+                                                        className="h-8 w-8 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
+                                                    >
+                                                        <Trash2 className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td
+                                            colSpan={5}
+                                            className="px-6 py-10 text-center text-sm text-slate-400 dark:text-slate-500"
+                                        >
+                                            Belum ada data kandang. Silakan tambah baru.
                                         </td>
                                     </tr>
-                                ))
-                            ) : (
-                                <tr>
-                                    <td colSpan={5} className="px-6 py-8 text-center text-sm text-muted-foreground">
-                                        Belum ada data kandang. Silakan tambah baru.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {/* Pagination */}
+                    <Pagination
+                        links={coops.links}
+                        meta={{
+                            from: coops.from,
+                            to: coops.to,
+                            total: coops.total,
+                        }}
+                    />
                 </div>
             </div>
+
+            {/* Create / Edit Modal Dialog */}
+            <Dialog open={isOpen} onOpenChange={setIsOpen}>
+                <DialogContent className="sm:max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/[0.08] p-8">
+                    <DialogHeader className="mb-4">
+                        <DialogTitle className="text-slate-900 dark:text-white text-xl">
+                            {editCoop ? 'Edit Data Kandang' : 'Tambah Kandang Baru'}
+                        </DialogTitle>
+                        <DialogDescription className="text-slate-500 dark:text-white/40">
+                            Lengkapi informasi detail kandang di bawah ini.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={handleSubmit} className="space-y-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {/* Node ID (MAC Address) */}
+                            <div className="space-y-2">
+                                <Label htmlFor="node_id" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    Node ID (MAC Address ESP32)
+                                </Label>
+                                <Input
+                                    id="node_id"
+                                    value={data.node_id}
+                                    onChange={(e) => setData('node_id', e.target.value)}
+                                    placeholder="Contoh: A4:CF:12:8B:3E:01"
+                                    required
+                                    disabled={!!editCoop}
+                                    className={`bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500 ${
+                                        editCoop ? 'bg-slate-50 text-slate-400 dark:bg-slate-800/40 dark:text-slate-500' : ''
+                                    }`}
+                                />
+                                {errors.node_id && <p className="text-xs text-destructive">{errors.node_id}</p>}
+                                {editCoop && <p className="text-xs text-slate-400">Node ID tidak dapat diubah setelah disimpan.</p>}
+                            </div>
+
+                            {/* Nama Kandang */}
+                            <div className="space-y-2">
+                                <Label htmlFor="coop_name" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    Nama Kandang
+                                </Label>
+                                <Input
+                                    id="coop_name"
+                                    value={data.coop_name}
+                                    onChange={(e) => setData('coop_name', e.target.value)}
+                                    placeholder="Contoh: Kandang Broiler A1"
+                                    required
+                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                />
+                                {errors.coop_name && <p className="text-xs text-destructive">{errors.coop_name}</p>}
+                            </div>
+
+                            {/* Populasi Ayam */}
+                            <div className="space-y-2">
+                                <Label htmlFor="population" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    Populasi Ayam (Ekor)
+                                </Label>
+                                <Input
+                                    id="population"
+                                    type="number"
+                                    min="1"
+                                    value={data.population || ''}
+                                    onChange={(e) => setData('population', parseInt(e.target.value) || 0)}
+                                    placeholder="Contoh: 1000"
+                                    required
+                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                />
+                                {errors.population && <p className="text-xs text-destructive">{errors.population}</p>}
+                            </div>
+
+                            {/* Tanggal Mulai */}
+                            <div className="space-y-2">
+                                <Label htmlFor="start_date" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    Tanggal Mulai (Day In)
+                                </Label>
+                                <Input
+                                    id="start_date"
+                                    type="date"
+                                    value={data.start_date}
+                                    onChange={(e) => setData('start_date', e.target.value)}
+                                    required
+                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                />
+                                {errors.start_date && <p className="text-xs text-destructive">{errors.start_date}</p>}
+                            </div>
+                        </div>
+
+                        <DialogFooter className="pt-4 gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setIsOpen(false)}
+                                className="dark:border-white/[0.08] dark:text-slate-300"
+                            >
+                                Batal
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={processing}
+                                className="bg-sky-600 hover:bg-sky-700 text-white dark:bg-sky-500 dark:hover:bg-sky-600"
+                            >
+                                {processing ? 'Menyimpan...' : 'Simpan'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

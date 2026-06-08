@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Coop;
 use Illuminate\Http\Request;
 
 class CoopController extends Controller
@@ -9,11 +10,25 @@ class CoopController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
-        $coops = \App\Models\Coop::where('user_id', auth()->id())->latest('start_date')->get();
+        $search = $request->input('search');
+        $query = Coop::where('user_id', auth()->id());
+
+        if ($search) {
+            $query->where(function ($q) use ($search) {
+                $q->where('coop_name', 'like', '%'.$search.'%')
+                    ->orWhere('node_id', 'like', '%'.$search.'%');
+            });
+        }
+
+        $coops = $query->latest('start_date')->paginate(10)->withQueryString();
+
         return inertia('coops/index', [
-            'coops' => $coops
+            'coops' => $coops,
+            'filters' => [
+                'search' => $search,
+            ],
         ]);
     }
 
@@ -28,7 +43,7 @@ class CoopController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(\Illuminate\Http\Request $request)
+    public function store(Request $request)
     {
         $validated = $request->validate([
             'node_id' => 'required|string|unique:coops,node_id',
@@ -38,7 +53,7 @@ class CoopController extends Controller
         ]);
 
         $validated['user_id'] = auth()->id();
-        \App\Models\Coop::create($validated);
+        Coop::create($validated);
 
         return redirect()->route('coops.index')->with('success', 'Kandang berhasil ditambahkan!');
     }
@@ -57,18 +72,19 @@ class CoopController extends Controller
      */
     public function edit(string $id)
     {
-        $coop = \App\Models\Coop::where('user_id', auth()->id())->findOrFail($id);
+        $coop = Coop::where('user_id', auth()->id())->findOrFail($id);
+
         return inertia('coops/edit', [
-            'coop' => $coop
+            'coop' => $coop,
         ]);
     }
 
     /**
      * Update the specified resource in storage.
      */
-    public function update(\Illuminate\Http\Request $request, string $id)
+    public function update(Request $request, string $id)
     {
-        $coop = \App\Models\Coop::where('user_id', auth()->id())->findOrFail($id);
+        $coop = Coop::where('user_id', auth()->id())->findOrFail($id);
 
         $validated = $request->validate([
             'coop_name' => 'required|string|max:255',
@@ -86,7 +102,7 @@ class CoopController extends Controller
      */
     public function destroy(string $id)
     {
-        $coop = \App\Models\Coop::where('user_id', auth()->id())->findOrFail($id);
+        $coop = Coop::where('user_id', auth()->id())->findOrFail($id);
         $coop->delete();
 
         return redirect()->route('coops.index')->with('success', 'Kandang berhasil dihapus!');

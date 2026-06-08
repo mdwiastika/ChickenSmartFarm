@@ -516,7 +516,7 @@ export default function Dashboard({
                                                     <Tooltip {...chart.tooltipStyle} />
                                                     <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                     <Line yAxisId="thi" type="monotone" dataKey="thi_value" name="THI" stroke="#8b5cf6" strokeWidth={2} dot={false} />
-                                                    <Line yAxisId="feed" type="monotone" dataKey="feed_weight" name="Pakan (kg)" stroke="#10b981" strokeWidth={2} dot={false} />
+                                                    <Line yAxisId="feed" type="monotone" dataKey="feed_weight" name="Pakan (g)" stroke="#10b981" strokeWidth={2} dot={false} />
                                                 </LineChart>
                                             </ResponsiveContainer>
                                         </div>

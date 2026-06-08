@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 #[Fillable(['age_phase', 'thi_level', 'target_feed', 'multiplier', 'description'])]
 class FuzzyRule extends Model
 {
+    use HasFactory;
+
     /**
      * Indicates if the model should be timestamped.
      *
