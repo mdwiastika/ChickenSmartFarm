@@ -28,7 +28,16 @@ interface CoopInfo {
     start_date: string;
     feeding_times: string[];
     daily_target: { grams_per_bird: string; total_grams: string } | null;
-    latest_command: { target_grams: number; status: string; result: { actual_grams: number | null } | null } | null;
+    latest_command: {
+        id: number;
+        target_grams: number;
+        status: string;
+        result: {
+            actual_grams: number | null;
+            reason?: string | null;
+            measurement_error?: string;
+        } | null;
+    } | null;
 }
 
 interface PaginatedCoops {
@@ -226,8 +235,14 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                                 )}
                                                 {coop.latest_command && (
                                                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                                                        Perintah terakhir {coop.latest_command.target_grams.toLocaleString('id-ID')} g
+                                                        Perintah #{coop.latest_command.id} · {coop.latest_command.target_grams.toLocaleString('id-ID')} g
                                                         {' · '}{commandStatus[coop.latest_command.status] ?? coop.latest_command.status}
+                                                        {coop.latest_command.status !== 'completed' && coop.latest_command.result?.reason && (
+                                                            <> · {commandReason[coop.latest_command.result.reason] ?? coop.latest_command.result.reason}</>
+                                                        )}
+                                                        {coop.latest_command.result?.measurement_error === 'end_weight_above_start' && (
+                                                            <> · Hasil timbang tidak valid. Berat akhir melebihi berat awal.</>
+                                                        )}
                                                         {coop.latest_command.result?.actual_grams != null && (
                                                             <> · Keluar {coop.latest_command.result.actual_grams.toLocaleString('id-ID')} g</>
                                                         )}
@@ -442,6 +457,20 @@ const commandStatus: Record<string, string> = {
     rejected: 'Ditolak ESP32',
     unconfirmed: 'Belum ada konfirmasi',
     blocked: 'Melebihi kapasitas hopper',
+};
+
+const commandReason: Record<string, string> = {
+    device_busy: 'ESP32 masih menangani sesi sebelumnya',
+    insufficient_stock: 'Stok hopper kurang dari target',
+    invalid_target: 'Target di luar jangkauan perangkat',
+    scale_calibrating: 'Timbangan sedang dikalibrasi',
+    scale_not_ready: 'Pembacaan timbangan belum siap atau belum stabil',
+    scale_unavailable: 'Pembacaan timbangan terhenti saat katup terbuka',
+    storage_error: 'ESP32 gagal menyimpan perintah',
+    device_restarted: 'ESP32 sempat restart saat sesi berlangsung',
+    final_weight_unstable: 'Berat akhir tidak stabil',
+    open_timeout: 'Waktu buka katup habis',
+    outside_tolerance: 'Berat yang keluar di luar toleransi target',
 };
 
 CoopsIndex.layout = {

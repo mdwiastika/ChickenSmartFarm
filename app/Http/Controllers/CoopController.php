@@ -41,7 +41,7 @@ class CoopController extends Controller
             ...$coop->toArray(),
             'feeding_times' => $times->get($coop->node_id, collect())->pluck('feed_time')->map(fn (string $time) => substr($time, 0, 5))->all(),
             'daily_target' => $targets->get($coop->node_id),
-            'latest_command' => $commands->get($coop->node_id)?->only(['target_grams', 'status', 'result']),
+            'latest_command' => $commands->get($coop->node_id)?->only(['id', 'target_grams', 'status', 'result']),
         ]);
 
         return inertia('coops/index', [

@@ -84,7 +84,13 @@ Artisan::command('iot:feed {device_id} {grams}', function (FeedingSchedule $feed
     }
 
     $this->info("Perintah {$command->id} tercatat untuk {$command->target_grams} g.");
-    $mqtt->send($command);
+    if (! $mqtt->send($command)) {
+        $this->error("Perintah {$command->id} sudah kedaluwarsa sebelum dikirim.");
+
+        return 1;
+    }
+
+    $this->info("Perintah {$command->id} diterima broker MQTT. Menunggu hasil ESP32.");
 
     return 0;
 })->purpose('Send a manual feeding command to a registered ESP32');

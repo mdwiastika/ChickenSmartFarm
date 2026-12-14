@@ -167,9 +167,18 @@ class FeedingMqtt
             return 'duplicate';
         }
 
-        $result['actual_grams'] = isset($result['start_grams'], $result['end_grams'])
-            ? round(max(0, $result['start_grams'] - $result['end_grams']), 1)
-            : null;
+        $result['actual_grams'] = null;
+        if (isset($result['start_grams'], $result['end_grams'])) {
+            $difference = $result['start_grams'] - $result['end_grams'];
+            if ($difference >= 0) {
+                $result['actual_grams'] = round($difference, 1);
+            } else {
+                $result['measurement_error'] = 'end_weight_above_start';
+                if ($result['status'] === 'completed') {
+                    $result['status'] = 'failed';
+                }
+            }
+        }
         $command->update(['status' => $result['status'], 'result' => $result]);
         ActuationLog::create([
             'coop_id' => $deviceId,

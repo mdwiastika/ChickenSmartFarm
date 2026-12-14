@@ -94,3 +94,38 @@ test('the manual 120 gram command reconciles one feeding result even if the ACK 
     $this->assertDatabaseCount('feeding_logs', 1);
     $this->assertDatabaseHas('feeding_logs', ['coop_id' => $device, 'actual_feed' => 0.12, 'feed_waste' => null]);
 });
+
+test('the manual command confirms broker delivery separately from the feeding result', function () {
+    config(['iot.enabled' => true]);
+    $coop = Coop::factory()->create(['node_id' => 'esp32_001122334455']);
+    $this->mock(FeedingMqtt::class, function ($mock) {
+        $mock->shouldReceive('send')->once()->andReturnTrue();
+    });
+
+    $this->artisan('iot:feed', ['device_id' => $coop->node_id, 'grams' => '120'])
+        ->expectsOutputToContain('diterima broker MQTT. Menunggu hasil ESP32.')
+        ->assertSuccessful();
+});
+
+test('a higher ending weight is invalid while an unchanged weight can measure zero', function (float $end, ?float $actual) {
+    $coop = Coop::factory()->create(['node_id' => 'esp32_001122334455']);
+    $command = app(FeedingSchedule::class)->manual($coop->node_id, 120, CarbonImmutable::now('UTC'));
+    app(FeedingMqtt::class)->receive([
+        'topic' => "smartfarm/devices/{$coop->node_id}/ack",
+        'qos' => 1,
+        'payload' => json_encode([
+            'device_id' => $coop->node_id, 'command_id' => $command->id,
+            'status' => 'failed', 'reason' => 'outside_tolerance', 'start_grams' => 843.7, 'end_grams' => $end,
+        ], JSON_THROW_ON_ERROR),
+    ]);
+
+    $result = $command->fresh()->result;
+    $actualGrams = $result['actual_grams'] === null ? null : (float) $result['actual_grams'];
+    expect($actualGrams)->toBe($actual)
+        ->and($result['reason'])->toBe('outside_tolerance')
+        ->and($result['measurement_error'] ?? null)->toBe($actual === null ? 'end_weight_above_start' : null);
+    $this->assertDatabaseHas('feeding_logs', ['coop_id' => $coop->node_id, 'actual_feed' => $actual, 'status' => 'Gagal']);
+})->with([
+    'higher ending weight' => [850.0, null],
+    'unchanged ending weight' => [843.7, 0.0],
+]);

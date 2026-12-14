@@ -712,7 +712,7 @@ export default function Dashboard({
                                                     <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                                                         <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
                                                         <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{grams.format(log.target_feed * 1000)} g</td>
-                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{log.dispensed_grams === null ? '—' : `${grams.format(log.dispensed_grams)} g`}</td>
+                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{log.dispensed_grams === null ? 'Tidak terukur' : `${grams.format(log.dispensed_grams)} g`}</td>
                                                         <td className="py-3 pr-4 text-xs whitespace-nowrap text-slate-500 dark:text-white/60">
                                                             {log.leftover_feed_grams === null ? 'Belum dicatat' : (
                                                                 <>
