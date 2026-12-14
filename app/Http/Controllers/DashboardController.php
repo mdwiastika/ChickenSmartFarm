@@ -128,20 +128,25 @@ class DashboardController extends Controller
     /**
      * Get the most recent feeding logs.
      *
-     * @return array<int, array{id: int, target_feed: float, actual_feed: float|null, feed_waste: float|null, status: string, timestamp: string}>
+     * @return array<int, array{id: int, target_feed: float, dispensed_grams: float|null, opening_feed_grams: float|null, leftover_feed_grams: float|null, discarded_feed_grams: float|null, consumed_grams: float|null, measurement_url: string, status: string, timestamp: string}>
      */
     private function getFeedingLogs(string $coopId, Carbon $since): array
     {
         return FeedingLog::where('coop_id', $coopId)
             ->where('timestamp', '>=', $since)
             ->orderByDesc('timestamp')
+            ->orderByDesc('id')
             ->limit(50)
             ->get()
             ->map(fn (FeedingLog $log) => [
                 'id' => $log->id,
                 'target_feed' => $log->target_feed,
-                'actual_feed' => $log->actual_feed,
-                'feed_waste' => $log->feed_waste,
+                'dispensed_grams' => $log->dispensedGrams(),
+                'opening_feed_grams' => $log->opening_feed_grams,
+                'leftover_feed_grams' => $log->leftover_feed_grams,
+                'discarded_feed_grams' => $log->discarded_feed_grams,
+                'consumed_grams' => $log->consumedGrams(),
+                'measurement_url' => route('feeding-logs.measurement.update', $log, absolute: false),
                 'status' => $log->status,
                 'timestamp' => $log->timestamp->toIso8601String(),
             ])

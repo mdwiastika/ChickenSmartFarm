@@ -1,4 +1,4 @@
-import { Head, router, usePoll } from '@inertiajs/react';
+import { Head, router, useForm, usePoll } from '@inertiajs/react';
 import {
     Activity,
     AlertTriangle,
@@ -33,6 +33,17 @@ import {
     YAxis,
 } from 'recharts';
 
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { useAppearance } from '@/hooks/use-appearance';
 // ─── Types ───────────────────────────────────────────────────────
 interface CoopInfo {
@@ -65,8 +76,12 @@ interface SensorHistoryPoint {
 interface FeedingLogEntry {
     id: number;
     target_feed: number;
-    actual_feed: number | null;
-    feed_waste: number | null;
+    dispensed_grams: number | null;
+    opening_feed_grams: number | null;
+    leftover_feed_grams: number | null;
+    discarded_feed_grams: number | null;
+    consumed_grams: number | null;
+    measurement_url: string;
     status: string;
     timestamp: string;
 }
@@ -316,6 +331,67 @@ const panelClass = 'rounded-2xl border border-slate-200/80 bg-white p-6 shadow-s
 const subPanelClass = 'rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]';
 
 // ─── Main Dashboard ──────────────────────────────────────────────
+const grams = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+
+function FeedingMeasurementDialog({ log, onClose }: { log: FeedingLogEntry; onClose: () => void }) {
+    const form = useForm({
+        opening_feed_grams: String(log.opening_feed_grams ?? ''),
+        leftover_feed_grams: String(log.leftover_feed_grams ?? ''),
+        discarded_feed_grams: String(log.discarded_feed_grams ?? ''),
+    });
+
+    const fields = [
+        { key: 'opening_feed_grams', label: 'Sisa awal di tempat pakan (g)', hint: 'Isi jika ada sisa sebelum sesi dimulai.' },
+        { key: 'leftover_feed_grams', label: 'Sisa akhir yang masih bisa dipakai (g)', hint: 'Masukkan 0 jika tidak ada.' },
+        { key: 'discarded_feed_grams', label: 'Pakan dibuang atau tercecer (g)', hint: 'Timbang terpisah dari sisa yang masih bisa dipakai.' },
+    ] as const;
+
+    function save(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        form.transform((data) => ({
+            opening_feed_grams: data.opening_feed_grams.replace(',', '.'),
+            leftover_feed_grams: data.leftover_feed_grams.replace(',', '.'),
+            discarded_feed_grams: data.discarded_feed_grams.replace(',', '.'),
+        }));
+        form.patch(log.measurement_url, { preserveScroll: true, onSuccess: onClose });
+    }
+
+    return (
+        <Dialog open onOpenChange={(open) => { if (!open && !form.processing) onClose(); }}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Catat sisa pakan</DialogTitle>
+                    <DialogDescription>
+                        {formatDateTime(log.timestamp)} · Pakan keluar {grams.format(log.dispensed_grams ?? 0)} g
+                    </DialogDescription>
+                </DialogHeader>
+                <form className="grid gap-4" onSubmit={save}>
+                    {fields.map(({ key, label, hint }) => (
+                        <div key={key} className="grid gap-1.5">
+                            <Label htmlFor={key}>{label}</Label>
+                            <Input
+                                id={key}
+                                inputMode="decimal"
+                                required={key === 'leftover_feed_grams'}
+                                value={form.data[key]}
+                                aria-invalid={Boolean(form.errors[key])}
+                                aria-describedby={`${key}-hint`}
+                                onChange={(event) => form.setData(key, event.target.value)}
+                            />
+                            <p id={`${key}-hint`} className="text-xs text-muted-foreground">{hint}</p>
+                            {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
+                        </div>
+                    ))}
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Batal</Button>
+                        <Button type="submit" disabled={form.processing}>{form.processing ? 'Menyimpan…' : 'Simpan hasil timbang'}</Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export default function Dashboard({
     coops,
     selectedCoop,
@@ -328,6 +404,8 @@ export default function Dashboard({
 }: DashboardProps) {
     const [activeChartTab, setActiveChartTab] = useState<'sensor' | 'performance'>('sensor');
     const chart = useChartTheme();
+
+    const [measurementLog, setMeasurementLog] = useState<FeedingLogEntry | null>(null);
 
     // Auto-refresh every 30 seconds for near-real-time monitoring
     usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus', 'sensorHistory', 'feedingLogs', 'recentMqttMessages'] });
@@ -584,25 +662,39 @@ export default function Dashboard({
                                     <span className="text-xs text-slate-400 dark:text-white/30">7 hari terakhir</span>
                                 </div>
                                 {feedingLogs ? (
-                                    <div className="overflow-x-auto">
+                                    <div className="max-h-96 overflow-auto">
                                         <table className="w-full text-left text-sm">
                                             <thead>
                                                 <tr className="border-b border-slate-100 dark:border-white/[0.06]">
                                                     <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waktu</th>
                                                     <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Target</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Aktual</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waste</th>
-                                                    <th className="pb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Status</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Pakan keluar</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Hasil timbang</th>
+                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Status</th>
+                                                    <th className="pb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Aksi</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-slate-50 dark:divide-white/[0.04]">
-                                                {feedingLogs.slice(0, 10).map((log) => (
+                                                {feedingLogs.length === 0 && (
+                                                    <tr>
+                                                        <td colSpan={6} className="py-4 text-sm text-muted-foreground">Belum ada sesi pakan dalam 7 hari terakhir.</td>
+                                                    </tr>
+                                                )}
+                                                {feedingLogs.map((log) => (
                                                     <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                                                         <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
-                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.target_feed.toFixed(3)} kg</td>
-                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.actual_feed == null ? '—' : `${log.actual_feed.toFixed(3)} kg`}</td>
-                                                        <td className="py-3 pr-4 text-amber-600 dark:text-amber-400/80">{log.feed_waste == null ? '—' : `${log.feed_waste.toFixed(3)} kg`}</td>
-                                                        <td className="py-3">
+                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{grams.format(log.target_feed * 1000)} g</td>
+                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{log.dispensed_grams === null ? '—' : `${grams.format(log.dispensed_grams)} g`}</td>
+                                                        <td className="py-3 pr-4 text-xs whitespace-nowrap text-slate-500 dark:text-white/60">
+                                                            {log.leftover_feed_grams === null ? 'Belum dicatat' : (
+                                                                <>
+                                                                    <div>Sisa {grams.format(log.leftover_feed_grams)} g</div>
+                                                                    <div>Terbuang {grams.format(log.discarded_feed_grams ?? 0)} g</div>
+                                                                    {log.consumed_grams !== null && <div>Dimakan {grams.format(log.consumed_grams)} g</div>}
+                                                                </>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-3 pr-4">
                                                             <span
                                                                 className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${log.status === 'Completed'
                                                                     ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400'
@@ -613,6 +705,13 @@ export default function Dashboard({
                                                             >
                                                                 {log.status}
                                                             </span>
+                                                        </td>
+                                                        <td className="py-3">
+                                                            {log.dispensed_grams !== null && (
+                                                                <Button type="button" size="sm" variant="outline" onClick={() => setMeasurementLog(log)}>
+                                                                    {log.leftover_feed_grams === null ? 'Catat sisa' : 'Ubah catatan'}
+                                                                </Button>
+                                                            )}
                                                         </td>
                                                     </tr>
                                                 ))}
@@ -627,6 +726,13 @@ export default function Dashboard({
                                     </div>
                                 )}
                             </div>
+                            {measurementLog && (
+                                <FeedingMeasurementDialog
+                                    key={measurementLog.id}
+                                    log={measurementLog}
+                                    onClose={() => setMeasurementLog(null)}
+                                />
+                            )}
 
                             {/* Device Status & MQTT Messages */}
                             <div className="space-y-6">
