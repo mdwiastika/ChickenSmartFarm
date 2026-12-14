@@ -28,6 +28,7 @@ class FcrReportController extends Controller
                     'average_weight' => 0,
                     'current_fcr' => 0,
                     'total_waste' => 0,
+                    'measured_sessions' => 0,
                 ],
                 'comparison' => [
                     'fuzzy' => ['fcr' => 0, 'feed' => 0, 'waste' => 0],
@@ -79,8 +80,10 @@ class FcrReportController extends Controller
         if ($selectedCoopId !== 'all') {
             $wasteQuery->where('feeding_logs.coop_id', $selectedCoopId);
         }
-        $totalWasteGrams = $wasteQuery->sum('feed_waste');
-        $totalWasteKg = round($totalWasteGrams / 1000, 2);
+        $measurements = $wasteQuery->toBase()
+            ->selectRaw('count(feeding_logs.discarded_feed_grams) as measured_sessions, sum(feeding_logs.discarded_feed_grams) as total_grams')
+            ->first();
+        $totalWasteKg = round((float) $measurements->total_grams / 1000, 4);
 
         // 2. Comparison calculations (Conventional vs Fuzzy Logic)
         // Baseline: Fuzzy logic is generally 12% more efficient on feed conversion,
@@ -92,7 +95,7 @@ class FcrReportController extends Controller
         $conventionalFeed = round($totalFeed * 1.10, 2);
 
         $fuzzyWaste = $totalWasteKg;
-        $conventionalWaste = round($totalWasteKg * 2.5, 2);
+        $conventionalWaste = round($totalWasteKg * 2.5, 4);
 
         // 3. Paginated list of performances for datatable
         $tableQuery = DailyPerformance::query()
@@ -126,6 +129,7 @@ class FcrReportController extends Controller
                 'average_weight' => round($averageWeight, 3),
                 'current_fcr' => round($currentFcr, 2),
                 'total_waste' => $totalWasteKg,
+                'measured_sessions' => (int) $measurements->measured_sessions,
             ],
             'comparison' => [
                 'fuzzy' => [

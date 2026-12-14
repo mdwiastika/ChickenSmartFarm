@@ -62,9 +62,21 @@ test('correct FCR metrics and calculations are passed to view', function () {
 
     FeedingLog::create([
         'coop_id' => $coop->node_id,
-        'target_feed' => 135000,
-        'actual_feed' => 130000,
-        'feed_waste' => 5000, // 5000 grams = 5 kg
+        'target_feed' => 0.135,
+        'actual_feed' => 0.130,
+        'feed_waste' => 0.020,
+        'opening_feed_grams' => 0,
+        'leftover_feed_grams' => 10,
+        'discarded_feed_grams' => 20,
+        'status' => 'Completed',
+        'timestamp' => now(),
+    ]);
+
+    FeedingLog::create([
+        'coop_id' => $coop->node_id,
+        'target_feed' => 135,
+        'actual_feed' => 130,
+        'feed_waste' => 5,
         'status' => 'completed',
         'timestamp' => now(),
     ]);
@@ -76,7 +88,8 @@ test('correct FCR metrics and calculations are passed to view', function () {
         ->where('metrics.total_feed', 250) // 120 + 130
         ->where('metrics.average_weight', 0.90) // latest average weight
         ->where('metrics.current_fcr', 1.42) // latest FCR
-        ->where('metrics.total_waste', 5) // 5000g / 1000 = 5kg
+        ->where('metrics.total_waste', 0.02)
+        ->where('metrics.measured_sessions', 1)
         ->where('comparison.fuzzy.fcr', 1.42)
         ->where('comparison.conventional.fcr', 1.59) // 1.42 * 1.12 = 1.59
     );

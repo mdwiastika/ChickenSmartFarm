@@ -47,6 +47,7 @@ interface Props {
         average_weight: number;
         current_fcr: number;
         total_waste: number;
+        measured_sessions: number;
     };
     comparison: {
         fuzzy: { fcr: number; feed: number; waste: number };
@@ -86,6 +87,11 @@ export default function FcrReport({
     // Calculate savings percentages
     const feedSaved = Math.max(0, comparison.conventional.feed - comparison.fuzzy.feed);
     const wasteSaved = Math.max(0, comparison.conventional.waste - comparison.fuzzy.waste);
+    const hasMeasurements = metrics.measured_sessions > 0;
+    const formatWaste = (kg: number) => hasMeasurements
+        ? `${kg.toLocaleString('id-ID', { maximumFractionDigits: 4 })} kg`
+        : '—';
+    const wasteReduction = comparison.conventional.waste > 0 ? (wasteSaved / comparison.conventional.waste) * 100 : 0;
     const fcrImprovement = Math.max(
         0,
         ((comparison.conventional.fcr - comparison.fuzzy.fcr) / comparison.conventional.fcr) * 100
@@ -187,18 +193,17 @@ export default function FcrReport({
                     {/* Total Feed Waste */}
                     <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-white/[0.06] dark:bg-slate-900/80">
                         <div className="flex items-center justify-between">
-                            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Total Feed Waste</span>
+                            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Pakan Terbuang Terukur</span>
                             <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 p-2 text-rose-600 dark:text-rose-400">
                                 <TrendingDown className="h-5 w-5" />
                             </div>
                         </div>
                         <div className="mt-4 flex items-baseline gap-2">
                             <span className="text-2xl font-bold text-slate-900 dark:text-white">
-                                {metrics.total_waste.toLocaleString('id-ID')}
+                                {formatWaste(metrics.total_waste)}
                             </span>
-                            <span className="text-sm font-semibold text-slate-500">kg</span>
                         </div>
-                        <p className="mt-2 text-xs text-slate-400">Jumlah pakan yang terbuang/tidak habis.</p>
+                        <p className="mt-2 text-xs text-slate-400">{hasMeasurements ? `${metrics.measured_sessions} sesi dengan catatan timbang` : 'Belum ada catatan timbang.'}</p>
                     </div>
                 </div>
 
@@ -235,7 +240,7 @@ export default function FcrReport({
                                     </div>
                                     <div className="flex justify-between items-center text-xs">
                                         <span className="text-slate-500 dark:text-slate-400">Feed Waste:</span>
-                                        <span className="font-bold text-slate-800 dark:text-slate-200">{comparison.fuzzy.waste.toLocaleString('id-ID')} kg</span>
+                                        <span className="font-bold text-slate-800 dark:text-slate-200">{formatWaste(comparison.fuzzy.waste)}</span>
                                     </div>
                                 </div>
                             </div>
@@ -259,7 +264,7 @@ export default function FcrReport({
                                     </div>
                                     <div className="flex justify-between items-center text-xs">
                                         <span className="text-slate-500 dark:text-slate-400">Feed Waste:</span>
-                                        <span className="font-bold text-slate-800 dark:text-slate-200">{comparison.conventional.waste.toLocaleString('id-ID')} kg</span>
+                                        <span className="font-bold text-slate-800 dark:text-slate-200">{formatWaste(comparison.conventional.waste)}</span>
                                     </div>
                                 </div>
                             </div>
@@ -295,9 +300,9 @@ export default function FcrReport({
                                     <TrendingDown className="h-5 w-5" />
                                 </div>
                                 <div>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">Reduksi Waste (Sisa Pakan)</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">Estimasi Reduksi Pakan Terbuang</p>
                                     <p className="text-lg font-bold text-slate-900 dark:text-white">
-                                        {wasteSaved.toLocaleString('id-ID')} kg ({((wasteSaved / Math.max(1, comparison.conventional.waste)) * 100).toFixed(1)}%)
+                                        {formatWaste(wasteSaved)}{hasMeasurements && comparison.conventional.waste > 0 && ` (${wasteReduction.toFixed(1)}%)`}
                                     </p>
                                 </div>
                             </div>
