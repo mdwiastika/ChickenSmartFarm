@@ -184,7 +184,7 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
                             Fuzzy Rule Base
                         </h1>
                         <p className="mt-1 text-sm text-slate-500 dark:text-white/40">
-                            Kelola aturan fuzzy untuk menghitung target pakan dinamis berdasarkan umur dan tingkat THI.
+                            Kelola aturan referensi. Jadwal pakan memakai parameter model Sugeno yang diekspor dari Colab.
                         </p>
                     </div>
                     <Button
