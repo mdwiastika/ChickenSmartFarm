@@ -17,7 +17,7 @@ import {
     WifiOff,
     Zap,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Area,
     AreaChart,
@@ -405,7 +405,18 @@ export default function Dashboard({
     const [activeChartTab, setActiveChartTab] = useState<'sensor' | 'performance'>('sensor');
     const chart = useChartTheme();
 
+    const [currentTime, setCurrentTime] = useState(Date.now());
     const [measurementLog, setMeasurementLog] = useState<FeedingLogEntry | null>(null);
+    useEffect(() => {
+        const timer = setInterval(() => {
+            setCurrentTime(Date.now());
+        }, 10000);
+        return () => clearInterval(timer);
+    }, []);
+
+    const isInactive = deviceStatus?.last_seen
+        ? currentTime - new Date(deviceStatus.last_seen).getTime() > 120_000
+        : false;
 
     // Auto-refresh every 30 seconds for near-real-time monitoring
     usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus', 'sensorHistory', 'feedingLogs', 'recentMqttMessages'] });
@@ -468,6 +479,23 @@ export default function Dashboard({
                     </div>
                 ) : (
                     <div className="space-y-6 px-4 pb-8 sm:px-6 lg:px-8">
+                        {/* Warning Alert Card */}
+                        {isInactive && (
+                            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/50 p-5 dark:border-amber-900/30 dark:bg-amber-950/20 shadow-sm flex items-start gap-4 transition-all">
+                                <div className="rounded-xl bg-amber-100 p-2.5 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 shrink-0">
+                                    <AlertTriangle className="h-5 w-5" />
+                                </div>
+                                <div className="space-y-1">
+                                    <h4 className="text-sm font-bold text-amber-800 dark:text-amber-400">
+                                        Peringatan: Perangkat Offline / Tidak Mengirim Data
+                                    </h4>
+                                    <p className="text-xs text-amber-700/80 dark:text-amber-500/70 leading-relaxed">
+                                        Koneksi ke perangkat ESP32 terputus atau tidak mengirimkan data log sensor baru dalam 2 menit terakhir (Terakhir mengirim data: <span className="font-semibold">{deviceStatus?.last_seen ? timeAgo(deviceStatus.last_seen) : 'Tidak diketahui'}</span>). Silakan periksa koneksi internet kandang, catu daya ESP32, atau log MQTT.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
                         {/* ───── Real-time Metric Cards ───── */}
                         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-5">
                             <MetricCard
