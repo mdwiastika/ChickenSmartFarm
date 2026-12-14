@@ -116,21 +116,21 @@ class SmartFarmingSeeder extends Seeder
 
             // Heat stress reduces consumption
             $heatStressFactor = $thi > 78 ? 0.85 : ($thi > 74 ? 0.92 : 1.0);
-            $feedWeightActual = $totalBaseFeed * (1 - $depletionFactor) * $heatStressFactor;
-            $feedWeightActual = round(max(5.0, $feedWeightActual + fake()->randomFloat(1, -2.0, 2.0)), 2);
+            $feedWeightKg = $totalBaseFeed * (1 - $depletionFactor) * $heatStressFactor;
+            $feedWeightKg = round(max(5.0, $feedWeightKg + fake()->randomFloat(1, -2.0, 2.0)), 2);
 
             $sensorBatch[] = [
                 'coop_id' => $coopId,
                 'temperature' => round($temperature, 2),
                 'humidity' => round($humidity, 2),
                 'thi_value' => $thi,
-                'feed_weight_actual' => $feedWeightActual,
+                'feed_weight_actual' => $feedWeightKg * 1000,
                 'created_at' => $current->copy()->toDateTimeString(),
             ];
 
             // Actuation: servo opens when feed is low, fuzzy logic target based on age/THI
             $fuzzyTarget = round($baseFeedPerBird * $heatStressFactor, 2);
-            $servoStatus = $feedWeightActual < ($totalBaseFeed * 0.3) ? 'Terbuka' : 'Tertutup';
+            $servoStatus = $feedWeightKg < ($totalBaseFeed * 0.3) ? 'Terbuka' : 'Tertutup';
 
             $actuationBatch[] = [
                 'coop_id' => $coopId,

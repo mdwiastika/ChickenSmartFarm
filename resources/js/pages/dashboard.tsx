@@ -525,7 +525,7 @@ export default function Dashboard({
                                 icon={Weight}
                                 label="Sisa Pakan"
                                 value={realtimeMetrics?.feed_weight_actual?.toFixed(1) ?? '—'}
-                                unit="kg"
+                                unit="g"
                                 subtitle={realtimeMetrics?.recorded_at ? timeAgo(realtimeMetrics.recorded_at) : undefined}
                                 accentColor="#10b981"
                             />
