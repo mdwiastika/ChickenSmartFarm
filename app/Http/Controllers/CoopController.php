@@ -3,7 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Coop;
+use App\Models\FeedCommand;
+use App\Services\FeedingSchedule;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CoopController extends Controller
 {
@@ -23,9 +28,25 @@ class CoopController extends Controller
         }
 
         $coops = $query->latest('start_date')->paginate(10)->withQueryString();
+        $coopIds = $coops->getCollection()->pluck('node_id');
+        $times = DB::table('coop_feeding_schedules')->whereIn('coop_id', $coopIds)->orderBy('feed_time')
+            ->get()->groupBy('coop_id');
+        $targets = DB::table('daily_feed_targets')->whereIn('coop_id', $coopIds)
+            ->where('feeding_date', now(config('iot.timezone'))->toDateString())
+            ->get()->keyBy('coop_id');
+        $commands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)->groupBy('coop_id'))
+            ->get()->keyBy('coop_id');
+
+        $coops->through(fn (Coop $coop) => [
+            ...$coop->toArray(),
+            'feeding_times' => $times->get($coop->node_id, collect())->pluck('feed_time')->map(fn (string $time) => substr($time, 0, 5))->all(),
+            'daily_target' => $targets->get($coop->node_id),
+            'latest_command' => $commands->get($coop->node_id)?->only(['target_grams', 'status', 'result']),
+        ]);
 
         return inertia('coops/index', [
             'coops' => $coops,
+            'feedingTimezone' => config('iot.timezone'),
             'filters' => [
                 'search' => $search,
             ],
@@ -50,10 +71,15 @@ class CoopController extends Controller
             'coop_name' => 'required|string|max:255',
             'population' => 'required|integer|min:1',
             'start_date' => 'required|date',
+            'feeding_times' => ['sometimes', 'array', 'list', 'max:1440'],
+            'feeding_times.*' => ['required', 'date_format:H:i', 'distinct'],
         ]);
 
         $validated['user_id'] = auth()->id();
-        Coop::create($validated);
+        DB::transaction(function () use ($validated) {
+            $coop = Coop::create(Arr::except($validated, 'feeding_times'));
+            $this->saveFeedingTimes($coop, $validated['feeding_times'] ?? []);
+        });
 
         return redirect()->route('coops.index')->with('success', 'Kandang berhasil ditambahkan!');
     }
@@ -90,9 +116,17 @@ class CoopController extends Controller
             'coop_name' => 'required|string|max:255',
             'population' => 'required|integer|min:1',
             'start_date' => 'required|date',
+            'feeding_times' => ['sometimes', 'array', 'list', 'max:1440'],
+            'feeding_times.*' => ['required', 'date_format:H:i', 'distinct'],
         ]);
 
-        $coop->update($validated);
+        DB::transaction(function () use ($coop, $validated) {
+            $coop = Coop::lockForUpdate()->findOrFail($coop->node_id);
+            $coop->update(Arr::except($validated, 'feeding_times'));
+            if (array_key_exists('feeding_times', $validated)) {
+                $this->saveFeedingTimes($coop, $validated['feeding_times']);
+            }
+        });
 
         return redirect()->route('coops.index')->with('success', 'Data kandang berhasil diperbarui!');
     }
@@ -106,5 +140,21 @@ class CoopController extends Controller
         $coop->delete();
 
         return redirect()->route('coops.index')->with('success', 'Kandang berhasil dihapus!');
+    }
+
+    /** @param list<string> $times */
+    private function saveFeedingTimes(Coop $coop, array $times): void
+    {
+        if ($times !== [] && ! FeedingSchedule::isDeviceId($coop->node_id)) {
+            throw ValidationException::withMessages(['feeding_times' => 'Gunakan Node ID ESP32 yang tercetak di Serial untuk mengaktifkan jadwal.']);
+        }
+
+        DB::table('coop_feeding_schedules')->where('coop_id', $coop->node_id)->delete();
+        if ($times !== []) {
+            DB::table('coop_feeding_schedules')->insert(array_map(
+                fn (string $time) => ['coop_id' => $coop->node_id, 'feed_time' => $time],
+                $times,
+            ));
+        }
     }
 }

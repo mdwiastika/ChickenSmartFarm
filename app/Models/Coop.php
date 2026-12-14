@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Database\Factories\CoopFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -41,6 +43,13 @@ class Coop extends Model
             'start_date' => 'date',
             'population' => 'integer',
         ];
+    }
+
+    public function ageOn(CarbonInterface $date): int
+    {
+        $started = CarbonImmutable::parse($this->start_date->toDateString(), $date->getTimezone());
+
+        return (int) $started->diffInDays($date->copy()->startOfDay(), false) + 1;
     }
 
     /**

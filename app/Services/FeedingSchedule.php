@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Coop;
+use App\Models\FeedCommand;
+use App\Models\SensorLog;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+class FeedingSchedule
+{
+    public function __construct(private FeedingModel $model) {}
+
+    public function prepare(CarbonImmutable $now): void
+    {
+        $local = $now->setTimezone(config('iot.timezone'));
+
+        Coop::whereExists(function ($query) {
+            $query->selectRaw('1')->from('coop_feeding_schedules')
+                ->whereColumn('coop_feeding_schedules.coop_id', 'coops.node_id');
+        })->lazyById(column: 'node_id')->each(function (Coop $coop) use ($now, $local) {
+            DB::transaction(function () use ($coop, $now, $local) {
+                $coop = Coop::lockForUpdate()->find($coop->node_id);
+                if ($coop === null || ! self::isDeviceId($coop->node_id)) {
+                    return;
+                }
+
+                $times = DB::table('coop_feeding_schedules')->where('coop_id', $coop->node_id)->pluck('feed_time')
+                    ->map(fn (string $time) => substr($time, 0, 5));
+                $age = $coop->ageOn($local);
+                if ($times->isEmpty() || $age < 1 || $age > 42) {
+                    return;
+                }
+
+                $sample = SensorLog::where('coop_id', $coop->node_id)
+                    ->whereNotNull('boot_id')
+                    ->where('created_at', '>=', $now->subSeconds(config('iot.sensor_max_age')))
+                    ->latest('created_at')
+                    ->first();
+                if ($sample === null) {
+                    return;
+                }
+
+                $prediction = $this->model->predict($age, $sample->temperature, $sample->humidity);
+                $total = round($prediction['grams_per_bird'] * $coop->population, 1);
+                $prediction += [
+                    'age_days' => $age,
+                    'population' => $coop->population,
+                    'sessions' => $times->count(),
+                    'total_grams' => $total,
+                    'temperature' => $sample->temperature,
+                    'humidity' => $sample->humidity,
+                    'sampled_at' => $sample->created_at->toIso8601String(),
+                    'sampled_at_ms' => $sample->sampled_at_ms,
+                ];
+
+                DB::table('daily_feed_targets')->insertOrIgnore([
+                    'coop_id' => $coop->node_id,
+                    'feeding_date' => $local->toDateString(),
+                    'age_days' => $age,
+                    'population' => $coop->population,
+                    'grams_per_bird' => $prediction['grams_per_bird'],
+                    'total_grams' => $total,
+                    'temperature' => $sample->temperature,
+                    'humidity' => $sample->humidity,
+                    'model_version' => $prediction['version'],
+                    'sampled_at' => $sample->created_at,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                $slot = $local->startOfMinute();
+                foreach ([$slot->subMinute(), $slot] as $due) {
+                    if (! $due->isSameDay($local) || ! $times->contains($due->format('H:i'))) {
+                        continue;
+                    }
+                    $scheduledAt = $due->utc();
+                    if (FeedCommand::where('coop_id', $coop->node_id)->where('scheduled_at', $scheduledAt)->exists()) {
+                        continue;
+                    }
+
+                    $target = round($total / $times->count(), 1);
+                    if ($target > config('iot.max_feed_grams')) {
+                        $this->createCommand($coop, $target, $now, $scheduledAt, $prediction, 'blocked');
+                    } elseif (! $this->isBusy($coop, $now)) {
+                        $this->createCommand($coop, $target, $now, $scheduledAt, $prediction);
+                    }
+                }
+            });
+        });
+    }
+
+    public function manual(string $deviceId, float $target, CarbonImmutable $now): FeedCommand
+    {
+        if (! self::isDeviceId($deviceId) || ! is_finite($target) || $target < 0.1 || $target > config('iot.max_feed_grams')) {
+            throw new InvalidArgumentException('ID ESP32 atau target gram tidak valid.');
+        }
+
+        return DB::transaction(function () use ($deviceId, $target, $now) {
+            $coop = Coop::lockForUpdate()->find($deviceId);
+            if ($coop === null || $this->isBusy($coop, $now)) {
+                throw new InvalidArgumentException('Kandang belum terdaftar atau masih memiliki perintah aktif.');
+            }
+
+            return $this->createCommand($coop, round($target, 1), $now);
+        });
+    }
+
+    public static function isDeviceId(string $deviceId): bool
+    {
+        return preg_match('/^esp32_[0-9a-f]{12}$/D', $deviceId) === 1;
+    }
+
+    private function isBusy(Coop $coop, CarbonImmutable $now): bool
+    {
+        return FeedCommand::where('coop_id', $coop->node_id)
+            ->whereIn('status', ['queued', 'sent', 'accepted'])
+            ->where('expires_at', '>=', $now->subSeconds(45))
+            ->exists();
+    }
+
+    private function createCommand(
+        Coop $coop,
+        float $target,
+        CarbonImmutable $now,
+        ?CarbonImmutable $scheduledAt = null,
+        ?array $prediction = null,
+        string $status = 'queued',
+    ): FeedCommand {
+        return FeedCommand::create([
+            'coop_id' => $coop->node_id,
+            'scheduled_at' => $scheduledAt,
+            'expires_at' => $now->addSeconds(config('iot.command_timeout')),
+            'target_grams' => $target,
+            'status' => $status,
+            'prediction' => $prediction,
+        ]);
+    }
+}

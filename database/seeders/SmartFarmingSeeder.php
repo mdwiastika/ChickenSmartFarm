@@ -167,7 +167,7 @@ class SmartFarmingSeeder extends Seeder
         $current = $start->copy();
 
         while ($current->lte($end)) {
-            $feedTimes = [6, 12, 18]; // 3x feeding schedule
+            $feedTimes = [6, 15];
 
             foreach ($feedTimes as $feedHour) {
                 $feedTime = $current->copy()->setHour($feedHour)->setMinute(0)->setSecond(0);
@@ -178,10 +178,10 @@ class SmartFarmingSeeder extends Seeder
 
                 $ageInDays = $startDateCoop->diffInDays($feedTime);
                 $baseFeedPerBird = $this->getBaseFeedForAge($ageInDays);
-                $targetFeed = round(($baseFeedPerBird * $population) / (1000 * 3), 2); // kg per session (÷3 sessions)
+                $targetFeed = round(($baseFeedPerBird * $population) / (1000 * count($feedTimes)), 2);
 
                 // Midday feeding often lower due to heat
-                $heatFactor = $feedHour === 12 ? fake()->randomFloat(2, 0.82, 0.95) : fake()->randomFloat(2, 0.90, 1.0);
+                $heatFactor = $feedHour === 15 ? fake()->randomFloat(2, 0.82, 0.95) : fake()->randomFloat(2, 0.90, 1.0);
                 $actualFeed = round($targetFeed * $heatFactor, 2);
                 $feedWaste = round(max(0, $targetFeed - $actualFeed), 2);
 
@@ -295,23 +295,24 @@ class SmartFarmingSeeder extends Seeder
         $batch = [];
         $current = $end->copy()->subHours(24);
         $topics = [
-            "farm/sensor/{$coopId}/data",
-            "farm/actuator/{$coopId}/command",
-            "farm/actuator/{$coopId}/status",
-            "farm/device/{$coopId}/heartbeat",
+            "smartfarm/devices/{$coopId}/telemetry",
+            "smartfarm/devices/{$coopId}/command",
+            "smartfarm/devices/{$coopId}/ack",
+            "smartfarm/devices/{$coopId}/heartbeat",
         ];
 
         while ($current->lte($end)) {
             $topic = fake()->randomElement($topics);
             $payload = match (true) {
-                str_contains($topic, 'sensor') => json_encode([
-                    'temp' => fake()->randomFloat(1, 25, 36),
-                    'hum' => fake()->randomFloat(1, 50, 90),
-                    'weight' => fake()->randomFloat(1, 50, 300),
+                str_ends_with($topic, '/telemetry') => json_encode([
+                    'device_id' => $coopId,
+                    'suhu' => fake()->randomFloat(1, 25, 36),
+                    'rh' => fake()->randomFloat(1, 50, 90),
+                    'berat_gram' => fake()->randomFloat(1, 50, 300),
                 ]),
                 str_contains($topic, 'command') => json_encode([
-                    'servo' => fake()->randomElement(['open', 'close']),
-                    'target_g' => fake()->numberBetween(50, 150),
+                    'device_id' => $coopId,
+                    'target_gram' => fake()->numberBetween(50, 150),
                 ]),
                 str_contains($topic, 'heartbeat') => json_encode([
                     'status' => 'alive',
@@ -324,7 +325,7 @@ class SmartFarmingSeeder extends Seeder
             $batch[] = [
                 'topic' => $topic,
                 'payload' => $payload,
-                'qos' => fake()->randomElement([0, 1, 2]),
+                'qos' => 1,
                 'status' => fake()->randomElement(['received', 'processed', 'acknowledged']),
                 'received_at' => $current->copy()->toDateTimeString(),
             ];

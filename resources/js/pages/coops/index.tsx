@@ -9,11 +9,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePoll } from '@inertiajs/react';
 import { Edit, Plus, Trash2 } from 'lucide-react';
 import {
-    create as coopCreate,
-    edit as coopEdit,
     destroy as coopDestroy,
     index as coopIndex,
     store as coopStore,
@@ -28,6 +26,9 @@ interface CoopInfo {
     coop_name: string;
     population: number;
     start_date: string;
+    feeding_times: string[];
+    daily_target: { grams_per_bird: string; total_grams: string } | null;
+    latest_command: { target_grams: number; status: string; result: { actual_grams: number | null } | null } | null;
 }
 
 interface PaginatedCoops {
@@ -40,13 +41,14 @@ interface PaginatedCoops {
 
 interface Props {
     coops: PaginatedCoops;
+    feedingTimezone: string;
     filters: {
         search: string | null;
     };
     success?: string;
 }
 
-export default function CoopsIndex({ coops, filters, success }: Props) {
+export default function CoopsIndex({ coops, feedingTimezone, filters, success }: Props) {
     const [isOpen, setIsOpen] = useState(false);
     const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
 
@@ -55,7 +57,10 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
         coop_name: '',
         population: 0,
         start_date: '',
+        feeding_times: [] as string[],
     });
+
+    usePoll(30_000, { only: ['coops'] });
 
     const handleDelete = (id: string) => {
         if (confirm('Apakah Anda yakin ingin menghapus kandang ini? Data terkait akan ikut terhapus.')) {
@@ -93,6 +98,7 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
             coop_name: coop.coop_name,
             population: coop.population,
             start_date: dateOnly,
+            feeding_times: coop.feeding_times,
         });
         setIsOpen(true);
     };
@@ -153,7 +159,7 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                         <DebouncedSearch
                             value={filters.search ?? ''}
                             onChange={handleSearchChange}
-                            placeholder="Cari kandang (Nama atau MAC)..."
+                            placeholder="Cari nama kandang atau Node ID..."
                             className="w-full sm:max-w-xs"
                         />
                     </div>
@@ -167,13 +173,16 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                                         Nama Kandang
                                     </th>
                                     <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                        Node ID (MAC Address)
+                                        Node ID ESP32
                                     </th>
                                     <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                                         Populasi
                                     </th>
                                     <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                                         Tanggal Mulai
+                                    </th>
+                                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Jadwal dan Target Pakan
                                     </th>
                                     <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
                                         Aksi
@@ -207,6 +216,24 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                                                     year: 'numeric',
                                                 })}
                                             </td>
+                                            <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
+                                                <div>{coop.feeding_times.length ? coop.feeding_times.join(' · ') : 'Jadwal belum aktif'}</div>
+                                                {coop.daily_target && (
+                                                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                                                        Patokan hari ini {Number(coop.daily_target.grams_per_bird).toLocaleString('id-ID')} g/ekor
+                                                        {' · '}{Number(coop.daily_target.total_grams).toLocaleString('id-ID')} g/kandang
+                                                    </div>
+                                                )}
+                                                {coop.latest_command && (
+                                                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                                                        Perintah terakhir {coop.latest_command.target_grams.toLocaleString('id-ID')} g
+                                                        {' · '}{commandStatus[coop.latest_command.status] ?? coop.latest_command.status}
+                                                        {coop.latest_command.result?.actual_grams != null && (
+                                                            <> · Keluar {coop.latest_command.result.actual_grams.toLocaleString('id-ID')} g</>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
                                             <td className="px-6 py-4 text-sm text-right">
                                                 <div className="flex justify-end gap-2">
                                                     <Button
@@ -232,7 +259,7 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                                 ) : (
                                     <tr>
                                         <td
-                                            colSpan={5}
+                                            colSpan={6}
                                             className="px-6 py-10 text-center text-sm text-slate-400 dark:text-slate-500"
                                         >
                                             Belum ada data kandang. Silakan tambah baru.
@@ -272,7 +299,7 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                             {/* Node ID (MAC Address) */}
                             <div className="space-y-2">
                                 <Label htmlFor="node_id" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Node ID (MAC Address ESP32)
+                                    Node ID ESP32
                                 </Label>
                                 <Input
                                     id="node_id"
@@ -338,6 +365,48 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
                                 />
                                 {errors.start_date && <p className="text-xs text-destructive">{errors.start_date}</p>}
                             </div>
+                            <fieldset className="space-y-2">
+                                <legend className="text-sm font-medium">Jam pemberian pakan ({feedingTimezone})</legend>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Satu jam untuk setiap sesi. Kosongkan semua jam untuk mematikan jadwal.
+                                </p>
+                                <div className="max-h-40 space-y-2 overflow-y-auto">
+                                    {data.feeding_times.map((time, index) => {
+                                        const error = errors[`feeding_times.${index}`];
+
+                                        return (
+                                            <div key={index} className="space-y-1">
+                                                <div className="flex items-center gap-2">
+                                                    <Input
+                                                        aria-label={`Jam sesi ${index + 1}`}
+                                                        type="time"
+                                                        value={time}
+                                                        required
+                                                        onChange={(event) =>
+                                                            setData('feeding_times', data.feeding_times.map((value, position) =>
+                                                                position === index ? event.target.value : value,
+                                                            ))
+                                                        }
+                                                    />
+                                                    <Button type="button" variant="outline" onClick={() => setData('feeding_times', data.feeding_times.filter((_, position) => position !== index))}>
+                                                        Hapus
+                                                    </Button>
+                                                </div>
+                                                {error && <p className="text-xs text-destructive">{error}</p>}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={data.feeding_times.length >= 1440}
+                                    onClick={() => setData('feeding_times', [...data.feeding_times, ''])}
+                                >
+                                    <Plus className="h-4 w-4" /> Tambah sesi
+                                </Button>
+                                {errors.feeding_times && <p className="text-xs text-destructive">{errors.feeding_times}</p>}
+                            </fieldset>
                         </div>
 
                         <DialogFooter className="pt-4 gap-2">
@@ -363,6 +432,17 @@ export default function CoopsIndex({ coops, filters, success }: Props) {
         </>
     );
 }
+
+const commandStatus: Record<string, string> = {
+    queued: 'Antrean',
+    sent: 'Terkirim',
+    accepted: 'Diproses ESP32',
+    completed: 'Selesai',
+    failed: 'Gagal',
+    rejected: 'Ditolak ESP32',
+    unconfirmed: 'Belum ada konfirmasi',
+    blocked: 'Melebihi kapasitas hopper',
+};
 
 CoopsIndex.layout = {
     breadcrumbs: [
