@@ -256,6 +256,15 @@ class FeedingMqtt
             throw new RuntimeException('Siapkan MQTT_CLIENT_CONFIG dan MQTT_CA sebelum menghubungkan Laravel ke broker.');
         }
 
-        return [$executable, '-o', $config, '-h', config('iot.mqtt_host'), '-p', (string) config('iot.mqtt_port'), '--cafile', $ca, '-V', 'mqttv311'];
+        $authArgs = [];
+        foreach (file($config, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                continue;
+            }
+            array_push($authArgs, ...preg_split('/\s+/', $trimmed, 2));
+        }
+
+        return [$executable, ...$authArgs, '-h', config('iot.mqtt_host'), '-p', (string) config('iot.mqtt_port'), '--cafile', $ca, '-V', 'mqttv311'];
     }
 }
