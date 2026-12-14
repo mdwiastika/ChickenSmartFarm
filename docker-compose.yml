@@ -11,5 +11,19 @@ services:
       - ./docker/mosquitto/secrets:/mosquitto/secrets:ro
       - mosquitto_data:/mosquitto/data
 
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: smartfarm_timescaledb
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: smart_farming
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+
 volumes:
   mosquitto_data:
+  timescaledb_data:
