@@ -1,0 +1,10 @@
+pattern read smartfarm/devices/%u/command
+pattern write smartfarm/devices/%u/telemetry
+pattern write smartfarm/devices/%u/heartbeat
+pattern write smartfarm/devices/%u/ack
+
+user laravel_iot
+topic read smartfarm/devices/+/telemetry
+topic read smartfarm/devices/+/heartbeat
+topic read smartfarm/devices/+/ack
+topic write smartfarm/devices/+/command
