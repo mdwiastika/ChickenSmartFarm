@@ -1,0 +1,16 @@
+[Unit]
+Description=Smart Farming MQTT telemetry worker
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/apps/ChickenSmartFarm
+ExecStart=/usr/bin/php artisan iot:listen --no-interaction
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target
