@@ -36,8 +36,8 @@ class DashboardController extends Controller
             ]);
         }
 
-        $selectedCoopId = $request->input('coop', $coops->first()->node_id);
-        $selectedCoop = $coops->firstWhere('node_id', $selectedCoopId) ?? $coops->first();
+        $selectedCoop = $coops->firstWhere('node_id', $request->input('coop')) ?? $coops->first();
+        $selectedCoopId = $selectedCoop->node_id;
         $sevenDaysAgo = Carbon::now()->subDays(7);
 
         return Inertia::render('dashboard', [
@@ -46,7 +46,7 @@ class DashboardController extends Controller
                 'coop_name' => $coop->coop_name,
                 'population' => $coop->population,
                 'start_date' => $coop->start_date->toDateString(),
-                'chicken_age_days' => (int) $coop->start_date->diffInDays(now()),
+                'chicken_age_days' => max(0, $coop->ageOn(now(config('iot.timezone')))),
             ]),
             'selectedCoop' => $selectedCoopId,
             'realtimeMetrics' => $this->getRealtimeMetrics($selectedCoopId),
@@ -110,15 +110,16 @@ class DashboardController extends Controller
     {
         return SensorLog::where('coop_id', $coopId)
             ->where('created_at', '>=', $since)
-            ->orderBy('created_at')
+            ->selectRaw("date_trunc('hour', created_at) as hour, avg(temperature) as temperature, avg(humidity) as humidity, avg(thi_value) as thi_value, avg(feed_weight_actual) as feed_weight_actual")
+            ->groupBy('hour')
+            ->orderBy('hour')
             ->get()
-            ->groupBy(fn (SensorLog $log) => $log->created_at->format('Y-m-d H:00'))
-            ->map(fn ($group, $hour) => [
-                'time' => $hour,
-                'temperature' => round($group->avg('temperature'), 1),
-                'humidity' => round($group->avg('humidity'), 1),
-                'thi_value' => round($group->avg('thi_value'), 1),
-                'feed_weight' => round($group->avg('feed_weight_actual'), 1),
+            ->map(fn (SensorLog $log) => [
+                'time' => Carbon::parse($log->hour, 'UTC')->setTimezone(config('iot.timezone'))->format('Y-m-d H:00'),
+                'temperature' => round($log->temperature, 1),
+                'humidity' => round($log->humidity, 1),
+                'thi_value' => round($log->thi_value, 1),
+                'feed_weight' => $log->feed_weight_actual === null ? null : round($log->feed_weight_actual, 1),
             ])
             ->values()
             ->all();
@@ -127,7 +128,7 @@ class DashboardController extends Controller
     /**
      * Get the most recent feeding logs.
      *
-     * @return array<int, array{id: int, target_feed: float, actual_feed: float, feed_waste: float, status: string, timestamp: string}>
+     * @return array<int, array{id: int, target_feed: float, actual_feed: float|null, feed_waste: float|null, status: string, timestamp: string}>
      */
     private function getFeedingLogs(string $coopId, Carbon $since): array
     {
@@ -183,9 +184,11 @@ class DashboardController extends Controller
             return null;
         }
 
+        $stale = $latest->last_seen->lt(now()->subMinutes(2));
+
         return [
-            'connection_status' => $latest->connection_status,
-            'power_status' => $latest->power_status,
+            'connection_status' => $stale ? 'offline' : $latest->connection_status,
+            'power_status' => $stale ? 'unknown' : $latest->power_status,
             'last_seen' => $latest->last_seen->toIso8601String(),
         ];
     }
@@ -197,7 +200,16 @@ class DashboardController extends Controller
      */
     private function getRecentMqttMessages(string $coopId): array
     {
-        return MqttMessage::where('topic', 'like', "%{$coopId}%")
+        return MqttMessage::whereIn('topic', [
+            "smartfarm/devices/{$coopId}/telemetry",
+            "smartfarm/devices/{$coopId}/command",
+            "smartfarm/devices/{$coopId}/ack",
+            "smartfarm/devices/{$coopId}/heartbeat",
+            "farm/sensor/{$coopId}/data",
+            "farm/actuator/{$coopId}/command",
+            "farm/actuator/{$coopId}/status",
+            "farm/device/{$coopId}/heartbeat",
+        ])
             ->orderByDesc('received_at')
             ->limit(20)
             ->get()

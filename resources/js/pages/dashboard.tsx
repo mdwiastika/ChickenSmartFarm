@@ -47,7 +47,7 @@ interface RealtimeMetrics {
     temperature: number;
     humidity: number;
     thi_value: number;
-    feed_weight_actual: number;
+    feed_weight_actual: number | null;
     fcr: number | null;
     average_weight: number | null;
     mortality: number | null;
@@ -59,14 +59,14 @@ interface SensorHistoryPoint {
     temperature: number;
     humidity: number;
     thi_value: number;
-    feed_weight: number;
+    feed_weight: number | null;
 }
 
 interface FeedingLogEntry {
     id: number;
     target_feed: number;
-    actual_feed: number;
-    feed_waste: number;
+    actual_feed: number | null;
+    feed_waste: number | null;
     status: string;
     timestamp: string;
 }
@@ -107,15 +107,15 @@ interface DashboardProps {
 
 // ─── Helpers ─────────────────────────────────────────────────────
 function getTHIStatus(thi: number): { label: string; color: string; bgClass: string } {
-    if (thi <= 74) {
+    if (thi < 70) {
         return { label: 'Nyaman', color: '#10b981', bgClass: 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400' };
     }
 
-    if (thi <= 78) {
+    if (thi < 76) {
         return { label: 'Stress Ringan', color: '#f59e0b', bgClass: 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-400' };
     }
 
-    if (thi <= 82) {
+    if (thi <= 81) {
         return { label: 'Stress Sedang', color: '#f97316', bgClass: 'bg-orange-500/10 text-orange-700 ring-orange-500/20 dark:text-orange-400' };
     }
 
@@ -330,7 +330,7 @@ export default function Dashboard({
     const chart = useChartTheme();
 
     // Auto-refresh every 30 seconds for near-real-time monitoring
-    usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus'] });
+    usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus', 'sensorHistory', 'feedingLogs', 'recentMqttMessages'] });
 
     const handleCoopChange = useCallback(
         (nodeId: string) => {
@@ -418,7 +418,7 @@ export default function Dashboard({
                             <MetricCard
                                 icon={Weight}
                                 label="Sisa Pakan"
-                                value={realtimeMetrics?.feed_weight_actual.toFixed(1) ?? '—'}
+                                value={realtimeMetrics?.feed_weight_actual?.toFixed(1) ?? '—'}
                                 unit="kg"
                                 subtitle={realtimeMetrics?.recorded_at ? timeAgo(realtimeMetrics.recorded_at) : undefined}
                                 accentColor="#10b981"
@@ -599,9 +599,9 @@ export default function Dashboard({
                                                 {feedingLogs.slice(0, 10).map((log) => (
                                                     <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                                                         <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
-                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.target_feed.toFixed(1)} kg</td>
-                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.actual_feed.toFixed(1)} kg</td>
-                                                        <td className="py-3 pr-4 text-amber-600 dark:text-amber-400/80">{log.feed_waste.toFixed(1)} kg</td>
+                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.target_feed.toFixed(3)} kg</td>
+                                                        <td className="py-3 pr-4 font-medium text-slate-700 dark:text-white/80">{log.actual_feed == null ? '—' : `${log.actual_feed.toFixed(3)} kg`}</td>
+                                                        <td className="py-3 pr-4 text-amber-600 dark:text-amber-400/80">{log.feed_waste == null ? '—' : `${log.feed_waste.toFixed(3)} kg`}</td>
                                                         <td className="py-3">
                                                             <span
                                                                 className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${log.status === 'Completed'
