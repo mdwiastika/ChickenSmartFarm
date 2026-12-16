@@ -33,6 +33,7 @@ import {
     YAxis,
 } from 'recharts';
 
+import { DisclosureCard } from '@/components/disclosure-card';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -255,15 +256,15 @@ function MetricCard({
     accentColor: string;
 }) {
     return (
-        <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 hover:border-slate-300 hover:shadow-md dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl dark:hover:border-white/[0.12] dark:hover:shadow-lg dark:hover:shadow-black/20">
+        <div className="group relative min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm transition-all duration-300 hover:border-slate-300 hover:shadow-md sm:p-5 dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl dark:hover:border-white/[0.12] dark:hover:shadow-lg dark:hover:shadow-black/20">
             {/* Accent glow */}
             <div className="pointer-events-none absolute -top-12 -right-12 h-32 w-32 rounded-full opacity-10 blur-3xl transition-opacity group-hover:opacity-20 dark:opacity-20 dark:group-hover:opacity-30" style={{ background: accentColor }} />
 
             <div className="relative flex items-start justify-between">
                 <div className="space-y-2">
                     <p className="text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/40">{label}</p>
-                    <div className="flex items-baseline gap-1.5">
-                        <span className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">{value}</span>
+                    <div className="flex flex-wrap items-baseline gap-x-1.5">
+                        <span className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">{value}</span>
                         <span className="text-sm font-medium text-slate-400 dark:text-white/40">{unit}</span>
                     </div>
                     {subtitle && (
@@ -274,7 +275,7 @@ function MetricCard({
                         </div>
                     )}
                 </div>
-                <div className="rounded-xl p-2.5" style={{ background: `${accentColor}15` }}>
+                <div className="hidden shrink-0 rounded-xl p-2.5 sm:block" style={{ background: `${accentColor}15` }}>
                     <Icon className="h-5 w-5" style={{ color: accentColor }} />
                 </div>
             </div>
@@ -313,9 +314,10 @@ function CoopSelector({
     return (
         <select
             id="coop-selector"
+            aria-label="Pilih kandang"
             value={selected ?? ''}
             onChange={(e) => onChange(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 shadow-sm transition-colors focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-none dark:border-white/[0.08] dark:bg-slate-800/60 dark:text-white/80 dark:shadow-none dark:backdrop-blur-sm"
+            className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 shadow-sm transition-colors focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-none sm:w-auto sm:max-w-56 dark:border-white/[0.08] dark:bg-slate-800/60 dark:text-white/80 dark:shadow-none dark:backdrop-blur-sm"
         >
             {coops.map((coop) => (
                 <option key={coop.node_id} value={coop.node_id} className="bg-white text-slate-900 dark:bg-[#0f1729] dark:text-white">
@@ -327,11 +329,47 @@ function CoopSelector({
 }
 
 // ─── Shared panel class ──────────────────────────────────────────
-const panelClass = 'rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl';
+const panelClass = 'min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6 dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl';
 const subPanelClass = 'rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]';
 
 // ─── Main Dashboard ──────────────────────────────────────────────
 const grams = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+
+function FeedingStatus({ status }: { status: string }) {
+    const colors = status === 'Completed'
+        ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400'
+        : status === 'Partial'
+            ? 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-400'
+            : 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400';
+
+    return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${colors}`}>{status}</span>;
+}
+
+function FeedingMeasurementResult({ log }: { log: FeedingLogEntry }) {
+    if (log.leftover_feed_grams === null) {
+return 'Belum dicatat';
+}
+
+    return (
+        <>
+            <div>Sisa {grams.format(log.leftover_feed_grams)} g</div>
+            <div>Terbuang {grams.format(log.discarded_feed_grams ?? 0)} g</div>
+            {log.consumed_grams !== null && <div>Dimakan {grams.format(log.consumed_grams)} g</div>}
+        </>
+    );
+}
+
+function FeedingMeasurementAction({ log, onEdit }: { log: FeedingLogEntry; onEdit: (log: FeedingLogEntry) => void }) {
+    if (log.dispensed_grams === null) {
+return null;
+}
+
+    return (
+        <Button type="button" size="sm" variant="outline" onClick={() => onEdit(log)}>
+            {log.leftover_feed_grams === null ? 'Catat sisa' : 'Ubah catatan'}
+        </Button>
+    );
+}
 
 function FeedingMeasurementDialog({ log, onClose }: { log: FeedingLogEntry; onClose: () => void }) {
     const form = useForm({
@@ -357,7 +395,14 @@ function FeedingMeasurementDialog({ log, onClose }: { log: FeedingLogEntry; onCl
     }
 
     return (
-        <Dialog open onOpenChange={(open) => { if (!open && !form.processing) onClose(); }}>
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !form.processing) {
+                    onClose();
+                }
+            }}
+        >
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Catat sisa pakan</DialogTitle>
@@ -405,12 +450,13 @@ export default function Dashboard({
     const [activeChartTab, setActiveChartTab] = useState<'sensor' | 'performance'>('sensor');
     const chart = useChartTheme();
 
-    const [currentTime, setCurrentTime] = useState(Date.now());
+    const [currentTime, setCurrentTime] = useState(() => Date.now());
     const [measurementLog, setMeasurementLog] = useState<FeedingLogEntry | null>(null);
     useEffect(() => {
         const timer = setInterval(() => {
             setCurrentTime(Date.now());
         }, 10000);
+
         return () => clearInterval(timer);
     }, []);
 
@@ -431,6 +477,7 @@ export default function Dashboard({
 
     const handleCoopChange = useCallback(
         (nodeId: string) => {
+            setMeasurementLog(null);
             router.get('/dashboard', { coop: nodeId }, { preserveState: true, preserveScroll: true });
         },
         [],
@@ -461,13 +508,13 @@ export default function Dashboard({
                                 Dashboard
                             </h1>
                             {selectedCoopInfo && (
-                                <p className="mt-1 text-sm text-slate-500 dark:text-white/40">
+                                <p className="mt-1 text-sm wrap-anywhere text-slate-500 dark:text-white/40">
                                     {selectedCoopInfo.coop_name} · Populasi {selectedCoopInfo.population.toLocaleString('id-ID')} ekor · Umur{' '}
                                     <span className="font-semibold text-sky-600 dark:text-sky-400">{selectedCoopInfo.chicken_age_days} hari</span>
                                 </p>
                             )}
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-3 sm:justify-end">
                             <ThemeToggle />
                             <ConnectionBadge status={deviceStatus} />
                             <CoopSelector coops={coops} selected={selectedCoop} onChange={handleCoopChange} />
@@ -505,7 +552,7 @@ export default function Dashboard({
                         )}
 
                         {/* ───── Real-time Metric Cards ───── */}
-                        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-5">
+                        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
                             <MetricCard
                                 icon={Thermometer}
                                 label="Suhu"
@@ -571,12 +618,13 @@ export default function Dashboard({
                         <div className={panelClass}>
                             <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                                 <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Tren Historis — 7 Hari Terakhir</h2>
-                                <div className="inline-flex rounded-xl bg-slate-100 p-1 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]">
+                                <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 ring-1 ring-slate-200/60 sm:inline-grid dark:bg-slate-800/50 dark:ring-white/[0.06]">
                                     {(['sensor', 'performance'] as const).map((tab) => (
                                         <button
                                             key={tab}
                                             onClick={() => setActiveChartTab(tab)}
-                                            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${activeChartTab === tab ? 'bg-white text-sky-600 shadow-sm dark:bg-sky-500/20 dark:text-sky-400' : 'text-slate-400 hover:text-slate-600 dark:text-white/40 dark:hover:text-white/60'}`}
+                                            aria-pressed={activeChartTab === tab}
+                                            className={`rounded-lg px-2 py-1.5 text-sm font-medium transition-all sm:px-4 ${activeChartTab === tab ? 'bg-white text-sky-600 shadow-sm dark:bg-sky-500/20 dark:text-sky-400' : 'text-slate-400 hover:text-slate-600 dark:text-white/40 dark:hover:text-white/60'}`}
                                         >
                                             {tab === 'sensor' ? 'Sensor & Pakan' : 'Performa Harian'}
                                         </button>
@@ -586,9 +634,9 @@ export default function Dashboard({
 
                             {activeChartTab === 'sensor' ? (
                                 sensorHistory ? (
-                                    <div className="grid gap-6 lg:grid-cols-2">
+                                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                                         {/* Temperature & Humidity Chart */}
-                                        <div>
+                                        <div className="min-w-0">
                                             <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                                 Suhu & Kelembapan
                                             </p>
@@ -606,8 +654,8 @@ export default function Dashboard({
                                                     </defs>
                                                     <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
                                                     <XAxis dataKey="time" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={{ stroke: chart.axisLine }} tickLine={false} tickFormatter={timeTick} interval="preserveStartEnd" minTickGap={60} />
-                                                    <YAxis yAxisId="temp" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
-                                                    <YAxis yAxisId="hum" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={[40, 100]} />
+                                                    <YAxis yAxisId="temp" width={40} tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
+                                                    <YAxis yAxisId="hum" width={40} orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} domain={[40, 100]} />
                                                     <Tooltip {...chart.tooltipStyle} />
                                                     <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                     <Area yAxisId="temp" type="monotone" dataKey="temperature" name="Suhu (°C)" stroke="#f97316" fill="url(#tempGrad)" strokeWidth={2} dot={false} />
@@ -617,7 +665,7 @@ export default function Dashboard({
                                         </div>
 
                                         {/* THI & Feed Weight Chart */}
-                                        <div>
+                                        <div className="min-w-0">
                                             <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                                 THI Index & Sisa Pakan
                                             </p>
@@ -625,8 +673,8 @@ export default function Dashboard({
                                                 <LineChart data={sensorHistory}>
                                                     <CartesianGrid strokeDasharray="3 3" stroke={chart.gridStroke} />
                                                     <XAxis dataKey="time" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={{ stroke: chart.axisLine }} tickLine={false} tickFormatter={timeTick} interval="preserveStartEnd" minTickGap={60} />
-                                                    <YAxis yAxisId="thi" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
-                                                    <YAxis yAxisId="feed" orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                    <YAxis yAxisId="thi" width={40} tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                    <YAxis yAxisId="feed" width={48} orientation="right" tick={{ fill: chart.tickFill, fontSize: 10 }} axisLine={false} tickLine={false} />
                                                     <Tooltip {...chart.tooltipStyle} />
                                                     <Legend wrapperStyle={{ fontSize: '11px', color: chart.legendColor }} />
                                                     <Line yAxisId="thi" type="monotone" dataKey="thi_value" name="THI" stroke="#8b5cf6" strokeWidth={2} dot={false} />
@@ -642,9 +690,9 @@ export default function Dashboard({
                                     </div>
                                 )
                             ) : dailyPerformance ? (
-                                <div className="grid gap-6 lg:grid-cols-2">
+                                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                                     {/* FCR & Weight Chart */}
-                                    <div>
+                                    <div className="min-w-0">
                                         <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                             FCR & Berat Badan
                                         </p>
@@ -663,7 +711,7 @@ export default function Dashboard({
                                     </div>
 
                                     {/* Feed & Mortality Chart */}
-                                    <div>
+                                    <div className="min-w-0">
                                         <p className="mb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">
                                             Total Pakan & Mortalitas
                                         </p>
@@ -690,70 +738,76 @@ export default function Dashboard({
                         </div>
 
                         {/* ───── Data Tables ───── */}
-                        <div className="grid gap-6 lg:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                             {/* Feeding Log Table */}
                             <div className={panelClass}>
-                                <div className="mb-4 flex items-center justify-between">
+                                <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                                     <h3 className="text-base font-semibold text-slate-900 dark:text-white">Log Pemberian Pakan</h3>
                                     <span className="text-xs text-slate-400 dark:text-white/30">7 hari terakhir</span>
                                 </div>
-                                {feedingLogs ? (
-                                    <div className="max-h-96 overflow-auto">
-                                        <table className="w-full text-left text-sm">
-                                            <thead>
-                                                <tr className="border-b border-slate-100 dark:border-white/[0.06]">
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waktu</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Target</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Pakan keluar</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Hasil timbang</th>
-                                                    <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Status</th>
-                                                    <th className="pb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Aksi</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-slate-50 dark:divide-white/[0.04]">
-                                                {feedingLogs.length === 0 && (
-                                                    <tr>
-                                                        <td colSpan={6} className="py-4 text-sm text-muted-foreground">Belum ada sesi pakan dalam 7 hari terakhir.</td>
+                                {feedingLogs?.length === 0 ? (
+                                    <p className="py-4 text-sm text-muted-foreground">Belum ada sesi pakan dalam 7 hari terakhir.</p>
+                                ) : feedingLogs ? (
+                                    <>
+                                        <div className="max-h-96 space-y-2 overflow-y-auto lg:hidden">
+                                            {feedingLogs.map((log) => (
+                                                <DisclosureCard key={log.id} summary={
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <span className="text-sm font-medium">{formatDateTime(log.timestamp)}</span>
+                                                        <FeedingStatus status={log.status} />
+                                                    </div>
+                                                }>
+                                                    <dl className="grid grid-cols-2 gap-3 text-sm">
+                                                        <div>
+                                                            <dt className="text-xs text-muted-foreground">Target</dt>
+                                                            <dd>{grams.format(log.target_feed * 1000)} g</dd>
+                                                        </div>
+                                                        <div>
+                                                            <dt className="text-xs text-muted-foreground">Pakan keluar</dt>
+                                                            <dd>{log.dispensed_grams === null ? 'Tidak terukur' : `${grams.format(log.dispensed_grams)} g`}</dd>
+                                                        </div>
+                                                        <div className="col-span-2">
+                                                            <dt className="text-xs text-muted-foreground">Hasil timbang</dt>
+                                                            <dd><FeedingMeasurementResult log={log} /></dd>
+                                                        </div>
+                                                    </dl>
+                                                    <FeedingMeasurementAction log={log} onEdit={setMeasurementLog} />
+                                                </DisclosureCard>
+                                            ))}
+                                        </div>
+                                        <div className="hidden max-h-96 overflow-auto lg:block">
+                                            <table className="w-full text-left text-sm">
+                                                <thead>
+                                                    <tr className="border-b border-slate-100 dark:border-white/[0.06]">
+                                                        <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Waktu</th>
+                                                        <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Target</th>
+                                                        <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Pakan keluar</th>
+                                                        <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Hasil timbang</th>
+                                                        <th className="pb-3 pr-4 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Status</th>
+                                                        <th className="pb-3 text-xs font-medium tracking-wider text-slate-400 uppercase dark:text-white/30">Aksi</th>
                                                     </tr>
-                                                )}
-                                                {feedingLogs.map((log) => (
-                                                    <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                                                        <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
-                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{grams.format(log.target_feed * 1000)} g</td>
-                                                        <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{log.dispensed_grams === null ? 'Tidak terukur' : `${grams.format(log.dispensed_grams)} g`}</td>
-                                                        <td className="py-3 pr-4 text-xs whitespace-nowrap text-slate-500 dark:text-white/60">
-                                                            {log.leftover_feed_grams === null ? 'Belum dicatat' : (
-                                                                <>
-                                                                    <div>Sisa {grams.format(log.leftover_feed_grams)} g</div>
-                                                                    <div>Terbuang {grams.format(log.discarded_feed_grams ?? 0)} g</div>
-                                                                    {log.consumed_grams !== null && <div>Dimakan {grams.format(log.consumed_grams)} g</div>}
-                                                                </>
-                                                            )}
-                                                        </td>
-                                                        <td className="py-3 pr-4">
-                                                            <span
-                                                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${log.status === 'Completed'
-                                                                    ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400'
-                                                                    : log.status === 'Partial'
-                                                                        ? 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-400'
-                                                                        : 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400'
-                                                                    }`}
-                                                            >
-                                                                {log.status}
-                                                            </span>
-                                                        </td>
-                                                        <td className="py-3">
-                                                            {log.dispensed_grams !== null && (
-                                                                <Button type="button" size="sm" variant="outline" onClick={() => setMeasurementLog(log)}>
-                                                                    {log.leftover_feed_grams === null ? 'Catat sisa' : 'Ubah catatan'}
-                                                                </Button>
-                                                            )}
-                                                        </td>
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-50 dark:divide-white/[0.04]">
+                                                    {feedingLogs.map((log) => (
+                                                        <tr key={log.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                                                            <td className="py-3 pr-4 text-xs text-slate-500 dark:text-white/60">{formatDateTime(log.timestamp)}</td>
+                                                            <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{grams.format(log.target_feed * 1000)} g</td>
+                                                            <td className="py-3 pr-4 whitespace-nowrap text-slate-700 dark:text-white/80">{log.dispensed_grams === null ? 'Tidak terukur' : `${grams.format(log.dispensed_grams)} g`}</td>
+                                                            <td className="py-3 pr-4 text-xs whitespace-nowrap text-slate-500 dark:text-white/60">
+                                                                <FeedingMeasurementResult log={log} />
+                                                            </td>
+                                                            <td className="py-3 pr-4">
+                                                                <FeedingStatus status={log.status} />
+                                                            </td>
+                                                            <td className="py-3">
+                                                                <FeedingMeasurementAction log={log} onEdit={setMeasurementLog} />
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </>
                                 ) : (
                                     <div className="space-y-3">
                                         {[...Array(5)].map((_, i) => (
@@ -771,12 +825,12 @@ export default function Dashboard({
                             )}
 
                             {/* Device Status & MQTT Messages */}
-                            <div className="space-y-6">
+                            <div className="min-w-0 space-y-6">
                                 {/* Device Info Card */}
                                 <div className={panelClass}>
                                     <h3 className="mb-4 text-base font-semibold text-slate-900 dark:text-white">Status Perangkat</h3>
                                     {deviceStatus ? (
-                                        <div className="grid grid-cols-3 gap-4">
+                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                                             <div className={subPanelClass}>
                                                 <div className="flex items-center gap-2">
                                                     {deviceStatus.connection_status === 'online' ? (
@@ -820,25 +874,24 @@ export default function Dashboard({
                                         <h3 className="text-base font-semibold text-slate-900 dark:text-white">Pesan MQTT Terbaru</h3>
                                         <Rss className="h-4 w-4 text-slate-300 dark:text-white/20" />
                                     </div>
-                                    {recentMqttMessages ? (
-                                        <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
+                                    {recentMqttMessages?.length === 0 ? (
+                                        <p className="text-sm text-muted-foreground">Belum ada pesan MQTT untuk kandang ini.</p>
+                                    ) : recentMqttMessages ? (
+                                        <div className="max-h-72 space-y-2 overflow-y-auto">
                                             {recentMqttMessages.slice(0, 8).map((msg) => (
-                                                <div
-                                                    key={msg.id}
-                                                    className="rounded-lg bg-slate-50 p-3 ring-1 ring-slate-100 transition-colors hover:bg-slate-100/80 dark:bg-slate-800/40 dark:ring-white/[0.04] dark:hover:bg-slate-700/40"
-                                                >
-                                                    <div className="flex items-center justify-between">
-                                                        <code className="text-xs font-medium text-sky-600 dark:text-sky-400/80">
+                                                <DisclosureCard key={msg.id} summary={
+                                                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                                        <code className="min-w-0 text-xs font-medium wrap-anywhere text-sky-600 dark:text-sky-400/80">
                                                             {msg.topic.split('/').slice(-2).join('/')}
                                                         </code>
                                                         <span className="text-[10px] text-slate-400 dark:text-white/25">
                                                             QoS {msg.qos} · {formatTime(msg.received_at)}
                                                         </span>
                                                     </div>
-                                                    <p className="mt-1 truncate font-mono text-xs text-slate-500 dark:text-white/40">
-                                                        {msg.payload.length > 80 ? msg.payload.slice(0, 80) + '...' : msg.payload}
-                                                    </p>
-                                                </div>
+                                                }>
+                                                    <code className="block text-xs wrap-anywhere text-muted-foreground">{msg.topic}</code>
+                                                    <pre className="text-xs wrap-anywhere whitespace-pre-wrap text-slate-700 dark:text-slate-300">{msg.payload}</pre>
+                                                </DisclosureCard>
                                             ))}
                                         </div>
                                     ) : (

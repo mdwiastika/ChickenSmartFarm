@@ -12,6 +12,7 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
+    useSidebar,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { index as coopIndex } from '@/actions/App/Http/Controllers/CoopController';
@@ -56,13 +57,20 @@ const footerNavItems: NavItem[] = [
 ];
 
 export function AppSidebar() {
+    const { isMobile, setOpenMobile } = useSidebar();
+    const closeMobileSidebar = () => {
+        if (isMobile) {
+setOpenMobile(false);
+}
+    };
+
     return (
         <Sidebar collapsible="icon" variant="inset">
             <SidebarHeader>
                 <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton size="lg" asChild>
-                            <Link href={dashboard()} prefetch>
+                            <Link href={dashboard()} onClick={closeMobileSidebar}>
                                 <AppLogo />
                             </Link>
                         </SidebarMenuButton>
@@ -71,12 +79,12 @@ export function AppSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                <NavMain items={mainNavItems} />
+                <NavMain items={mainNavItems} onNavigate={closeMobileSidebar} />
             </SidebarContent>
 
             <SidebarFooter>
                 <NavFooter items={footerNavItems} className="mt-auto" />
-                <NavUser />
+                <NavUser onNavigate={closeMobileSidebar} />
             </SidebarFooter>
         </Sidebar>
     );

@@ -1,3 +1,15 @@
+import { Head, router, useForm } from '@inertiajs/react';
+import { Edit, Plus, Sliders, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+    destroy as fuzzyRuleDestroy,
+    index as fuzzyRuleIndex,
+    store as fuzzyRuleStore,
+    update as fuzzyRuleUpdate,
+} from '@/actions/App/Http/Controllers/FuzzyRuleController';
+import DebouncedSearch from '@/components/DebouncedSearch';
+import { DisclosureCard } from '@/components/disclosure-card';
+import Pagination from '@/components/Pagination';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -9,17 +21,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Edit, Plus, Sliders, Trash2 } from 'lucide-react';
-import {
-    index as fuzzyRuleIndex,
-    store as fuzzyRuleStore,
-    update as fuzzyRuleUpdate,
-    destroy as fuzzyRuleDestroy,
-} from '@/actions/App/Http/Controllers/FuzzyRuleController';
-import DebouncedSearch from '@/components/DebouncedSearch';
-import Pagination from '@/components/Pagination';
-import { useState } from 'react';
 
 interface FuzzyRuleInfo {
     id: number;
@@ -99,6 +100,7 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
+
         if (editRule) {
             put(fuzzyRuleUpdate.url(editRule.id), {
                 onSuccess: () => {
@@ -171,16 +173,39 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
         }
     };
 
+    const renderActions = (rule: FuzzyRuleInfo) => (
+        <div className="flex flex-wrap gap-2 xl:justify-end">
+            <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleEditOpen(rule)}
+                className="text-slate-500 hover:text-sky-600 xl:size-8 dark:text-slate-400 dark:hover:text-sky-400"
+            >
+                <Edit className="size-4" aria-hidden="true" />
+                <span className="xl:sr-only">Edit aturan</span>
+            </Button>
+            <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDelete(rule.id)}
+                className="text-slate-500 hover:text-red-600 xl:size-8 dark:text-slate-400 dark:hover:text-red-400"
+            >
+                <Trash2 className="size-4" aria-hidden="true" />
+                <span className="xl:sr-only">Hapus aturan</span>
+            </Button>
+        </div>
+    );
+
     return (
         <>
             <Head title="Rule Base Fuzzy" />
 
-            <div className="w-full px-8 py-6 space-y-6">
+            <div className="w-full min-w-0 space-y-6 px-4 py-6 sm:px-8">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-                            <Sliders className="h-6 w-6 text-sky-600 dark:text-sky-400" />
+                            <Sliders className="size-6 shrink-0 text-sky-600 dark:text-sky-400" />
                             Fuzzy Rule Base
                         </h1>
                         <p className="mt-1 text-sm text-slate-500 dark:text-white/40">
@@ -205,7 +230,7 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
                 {/* Table & Controls Card */}
                 <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl overflow-hidden">
                     {/* Toolbar */}
-                    <div className="flex flex-col sm:flex-row gap-4 justify-between items-center p-6 border-b border-slate-100 dark:border-white/[0.06]">
+                    <div className="border-b border-slate-100 p-4 sm:p-6 dark:border-white/[0.06]">
                         <DebouncedSearch
                             value={filters.search ?? ''}
                             onChange={handleSearchChange}
@@ -214,8 +239,41 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
                         />
                     </div>
 
+                    <div className="space-y-2 p-4 sm:px-6 xl:hidden">
+                        {fuzzyRules.data.length > 0 ? (
+                            fuzzyRules.data.map((rule) => (
+                                <DisclosureCard
+                                    key={rule.id}
+                                    summary={
+                                        <div className="space-y-1">
+                                            <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                                                {getAgePhaseLabel(rule.age_phase)}
+                                            </span>
+                                            {getTHILevelBadge(rule.thi_level)}
+                                        </div>
+                                    }
+                                >
+                                    <dl className="grid grid-cols-2 gap-3 text-sm text-slate-700 dark:text-slate-300">
+                                        <div>
+                                            <dt className="text-xs text-slate-500 dark:text-slate-400">Target pakan (base)</dt>
+                                            <dd>{rule.target_feed} gram</dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-xs text-slate-500 dark:text-slate-400">Faktor multiplier</dt>
+                                            <dd>x{rule.multiplier.toFixed(2)}</dd>
+                                        </div>
+                                    </dl>
+                                    <p className="text-sm wrap-anywhere text-slate-700 dark:text-slate-300">{rule.description}</p>
+                                    {renderActions(rule)}
+                                </DisclosureCard>
+                            ))
+                        ) : (
+                            <p className="px-4 py-8 text-center text-sm text-slate-500">Belum ada aturan fuzzy. Silakan tambah baru.</p>
+                        )}
+                    </div>
+
                     {/* Table Area */}
-                    <div className="overflow-x-auto">
+                    <div className="hidden overflow-x-auto xl:block">
                         <table className="w-full text-left border-collapse">
                             <thead>
                                 <tr className="border-b border-slate-200 dark:border-white/[0.06] bg-slate-50/50 dark:bg-slate-800/30">
@@ -267,24 +325,7 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
                                                 {rule.description}
                                             </td>
                                             <td className="px-6 py-4 text-sm text-right">
-                                                <div className="flex justify-end gap-2">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => handleEditOpen(rule)}
-                                                        className="h-8 w-8 text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400"
-                                                    >
-                                                        <Edit className="h-4 w-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => handleDelete(rule.id)}
-                                                        className="h-8 w-8 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </Button>
-                                                </div>
+                                                {renderActions(rule)}
                                             </td>
                                         </tr>
                                     ))
@@ -316,7 +357,7 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
 
             {/* Create / Edit Modal Dialog */}
             <Dialog open={isOpen} onOpenChange={setIsOpen}>
-                <DialogContent className="sm:max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/[0.08] p-8">
+                <DialogContent className="border border-slate-200 bg-white p-4 sm:max-w-2xl sm:p-8 dark:border-white/[0.08] dark:bg-slate-900">
                     <DialogHeader className="mb-4">
                         <DialogTitle className="text-slate-900 dark:text-white text-xl">
                             {editRule ? 'Edit Aturan Fuzzy' : 'Tambah Aturan Fuzzy Baru'}

@@ -18,6 +18,7 @@ import {
     update as coopUpdate,
 } from '@/actions/App/Http/Controllers/CoopController';
 import DebouncedSearch from '@/components/DebouncedSearch';
+import { DisclosureCard } from '@/components/disclosure-card';
 import Pagination from '@/components/Pagination';
 import { useEffect, useState } from 'react';
 
@@ -59,6 +60,44 @@ interface Props {
     success?: string;
 }
 
+function CoopFeedingDetails({ coop }: { coop: CoopInfo }) {
+    const command = coop.latest_command;
+
+    return (
+        <div className="space-y-1 wrap-anywhere">
+            <div>{coop.feeding_times.length ? coop.feeding_times.join(' · ') : 'Jadwal belum aktif'}</div>
+            {coop.daily_target && (
+                <div className="text-xs text-muted-foreground">
+                    Patokan hari ini {Number(coop.daily_target.grams_per_bird).toLocaleString('id-ID')} g/ekor
+                    {' · '}{Number(coop.daily_target.total_grams).toLocaleString('id-ID')} g/kandang
+                </div>
+            )}
+            {command && (
+                <div className="text-xs text-muted-foreground">
+                    {command.operation === 'tare'
+                        ? `Kalibrasi nol #${command.id}`
+                        : `Perintah #${command.id} · ${command.target_grams.toLocaleString('id-ID')} g`}
+                    {' · '}{commandStatus[command.display_status] ?? command.display_status}
+                    {command.operation === 'tare' && command.display_status === 'completed' && ' · Titik nol tersimpan'}
+                    {command.display_status !== 'completed' && command.result?.reason && (
+                        <> · {commandReason[command.result.reason] ?? command.result.reason}</>
+                    )}
+                    {command.result?.measurement_error === 'end_weight_above_start' && (
+                        <> · Hasil timbang tidak valid. Berat akhir melebihi berat awal.</>
+                    )}
+                    {command.result?.actual_grams != null && (
+                        <> · Keluar {command.result.actual_grams.toLocaleString('id-ID')} g</>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+const coopDateFormat = new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+
 export default function CoopsIndex({ coops, feedingTimezone, filters, success }: Props) {
     const [isOpen, setIsOpen] = useState(false);
     const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
@@ -83,11 +122,13 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
         }
 
         const poll = router.poll(2500, { only: ['coops'] });
+
         return () => poll.destroy();
     }, [tarePending]);
 
     function submitTare(event: React.FormEvent) {
         event.preventDefault();
+
         if (tareCoop?.tare_url) {
             tareForm.post(tareCoop.tare_url, {
                 preserveScroll: true,
@@ -139,6 +180,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
+
         if (editCoop) {
             put(coopUpdate.url(editCoop.node_id), {
                 onSuccess: () => {
@@ -156,11 +198,45 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
         }
     };
 
+    const renderActions = (coop: CoopInfo) => (
+        <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            {coop.tare_url && (
+                <Button type="button" size="sm" variant="outline" onClick={() => {
+                    tareForm.reset();
+                    tareForm.clearErrors();
+                    setTareCoop(coop);
+                }}>
+                    Kalibrasi nol
+                </Button>
+            )}
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Ubah ${coop.coop_name}`}
+                onClick={() => handleEditOpen(coop)}
+                className="h-8 w-8 text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400"
+            >
+                <Edit className="h-4 w-4" />
+            </Button>
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Hapus ${coop.coop_name}`}
+                onClick={() => handleDelete(coop.node_id)}
+                className="h-8 w-8 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
+            >
+                <Trash2 className="h-4 w-4" />
+            </Button>
+        </div>
+    );
+
     return (
         <>
             <Head title="Manajemen Kandang" />
 
-            <div className="w-full px-8 py-6 space-y-6">
+            <div className="w-full min-w-0 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
@@ -189,7 +265,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                 {/* Table & Controls Card */}
                 <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl overflow-hidden">
                     {/* Toolbar */}
-                    <div className="flex flex-col sm:flex-row gap-4 justify-between items-center p-6 border-b border-slate-100 dark:border-white/[0.06]">
+                    <div className="flex flex-col items-center justify-between gap-4 border-b border-slate-100 p-4 sm:flex-row sm:p-6 dark:border-white/[0.06]">
                         <DebouncedSearch
                             value={filters.search ?? ''}
                             onChange={handleSearchChange}
@@ -198,8 +274,35 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                         />
                     </div>
 
-                    {/* Table Area */}
-                    <div className="overflow-x-auto">
+                    <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:hidden">
+                        {coops.data.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground sm:col-span-2">Belum ada data kandang. Silakan tambah baru.</p>}
+                        {coops.data.map((coop) => (
+                            <DisclosureCard key={coop.node_id} summary={
+                                <>
+                                    <div className="text-sm font-semibold wrap-anywhere">{coop.coop_name}</div>
+                                    <div className="text-xs text-muted-foreground">{coop.population.toLocaleString('id-ID')} ekor</div>
+                                </>
+                            }>
+                                <dl className="grid grid-cols-2 gap-3 text-sm">
+                                    <div className="min-w-0">
+                                        <dt className="text-xs text-muted-foreground">Node ID ESP32</dt>
+                                        <dd className="font-mono text-xs wrap-anywhere">{coop.node_id}</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs text-muted-foreground">Tanggal Mulai</dt>
+                                        <dd>{coopDateFormat.format(new Date(coop.start_date))}</dd>
+                                    </div>
+                                    <div className="col-span-2">
+                                        <dt className="text-xs text-muted-foreground">Jadwal dan Target Pakan</dt>
+                                        <dd><CoopFeedingDetails coop={coop} /></dd>
+                                    </div>
+                                </dl>
+                                {renderActions(coop)}
+                            </DisclosureCard>
+                        ))}
+                    </div>
+
+                    <div className="hidden overflow-x-auto xl:block">
                         <table className="w-full text-left border-collapse">
                             <thead>
                                 <tr className="border-b border-slate-200 dark:border-white/[0.06] bg-slate-50/50 dark:bg-slate-800/30">
@@ -230,7 +333,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                             key={coop.node_id}
                                             className="transition-colors hover:bg-slate-50/60 dark:hover:bg-slate-800/20"
                                         >
-                                            <td className="px-6 py-4 text-sm font-medium text-slate-900 dark:text-white">
+                                            <td className="px-6 py-4 text-sm font-medium wrap-anywhere text-slate-900 dark:text-white">
                                                 {coop.coop_name}
                                             </td>
                                             <td className="px-6 py-4 text-sm font-mono text-slate-500 dark:text-slate-400">
@@ -244,72 +347,13 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
-                                                {new Date(coop.start_date).toLocaleDateString('id-ID', {
-                                                    day: 'numeric',
-                                                    month: 'long',
-                                                    year: 'numeric',
-                                                })}
+                                                {coopDateFormat.format(new Date(coop.start_date))}
                                             </td>
                                             <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
-                                                <div>{coop.feeding_times.length ? coop.feeding_times.join(' · ') : 'Jadwal belum aktif'}</div>
-                                                {coop.daily_target && (
-                                                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                                                        Patokan hari ini {Number(coop.daily_target.grams_per_bird).toLocaleString('id-ID')} g/ekor
-                                                        {' · '}{Number(coop.daily_target.total_grams).toLocaleString('id-ID')} g/kandang
-                                                    </div>
-                                                )}
-                                                {coop.latest_command && (
-                                                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                                                        {coop.latest_command.operation === 'tare'
-                                                            ? `Kalibrasi nol #${coop.latest_command.id}`
-                                                            : `Perintah #${coop.latest_command.id} · ${coop.latest_command.target_grams.toLocaleString('id-ID')} g`}
-                                                        {' · '}{commandStatus[coop.latest_command.display_status] ?? coop.latest_command.display_status}
-                                                        {coop.latest_command.operation === 'tare' && coop.latest_command.display_status === 'completed' && ' · Titik nol tersimpan'}
-                                                        {coop.latest_command.display_status !== 'completed' && coop.latest_command.result?.reason && (
-                                                            <> · {commandReason[coop.latest_command.result.reason] ?? coop.latest_command.result.reason}</>
-                                                        )}
-                                                        {coop.latest_command.result?.measurement_error === 'end_weight_above_start' && (
-                                                            <> · Hasil timbang tidak valid. Berat akhir melebihi berat awal.</>
-                                                        )}
-                                                        {coop.latest_command.result?.actual_grams != null && (
-                                                            <> · Keluar {coop.latest_command.result.actual_grams.toLocaleString('id-ID')} g</>
-                                                        )}
-                                                    </div>
-                                                )}
+                                                <CoopFeedingDetails coop={coop} />
                                             </td>
                                             <td className="px-6 py-4 text-sm text-right">
-                                                <div className="flex justify-end gap-2">
-                                                    {coop.tare_url && (
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="outline"
-                                                            onClick={() => {
-                                                                tareForm.reset();
-                                                                tareForm.clearErrors();
-                                                                setTareCoop(coop);
-                                                            }}
-                                                        >
-                                                            Kalibrasi nol
-                                                        </Button>
-                                                    )}
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => handleEditOpen(coop)}
-                                                        className="h-8 w-8 text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400"
-                                                    >
-                                                        <Edit className="h-4 w-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => handleDelete(coop.node_id)}
-                                                        className="h-8 w-8 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </Button>
-                                                </div>
+                                                {renderActions(coop)}
                                             </td>
                                         </tr>
                                     ))
@@ -339,7 +383,14 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                 </div>
             </div>
 
-            <Dialog open={tareCoop !== null} onOpenChange={(open) => { if (!open && !tareForm.processing) setTareCoop(null); }}>
+            <Dialog
+                open={tareCoop !== null}
+                onOpenChange={(open) => {
+                    if (!open && !tareForm.processing) {
+                        setTareCoop(null);
+                    }
+                }}
+            >
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>Kalibrasi nol {tareCoop?.coop_name}</DialogTitle>
@@ -371,7 +422,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
             {/* Create / Edit Modal Dialog */}
             <Dialog open={isOpen} onOpenChange={setIsOpen}>
-                <DialogContent className="sm:max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/[0.08] p-8">
+                <DialogContent className="border border-slate-200 bg-white sm:max-w-2xl sm:p-8 dark:border-white/[0.08] dark:bg-slate-900">
                     <DialogHeader className="mb-4">
                         <DialogTitle className="text-slate-900 dark:text-white text-xl">
                             {editCoop ? 'Edit Data Kandang' : 'Tambah Kandang Baru'}
