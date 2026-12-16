@@ -418,8 +418,16 @@ export default function Dashboard({
         ? currentTime - new Date(deviceStatus.last_seen).getTime() > 120_000
         : false;
 
-    // Auto-refresh every 30 seconds for near-real-time monitoring
-    usePoll(30_000, { only: ['realtimeMetrics', 'deviceStatus', 'sensorHistory', 'feedingLogs', 'recentMqttMessages'] });
+    usePoll(30_000, () => ({
+        only: ['realtimeMetrics', 'deviceStatus', 'feedingLogs', 'recentMqttMessages'],
+        data: selectedCoop ? { coop: selectedCoop } : {},
+        preserveUrl: true,
+    }));
+    usePoll(120_000, () => ({
+        only: ['sensorHistory'],
+        data: selectedCoop ? { coop: selectedCoop } : {},
+        preserveUrl: true,
+    }));
 
     const handleCoopChange = useCallback(
         (nodeId: string) => {

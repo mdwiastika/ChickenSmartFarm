@@ -58,7 +58,7 @@ class DashboardController extends Controller
                 'chicken_age_days' => max(0, $coop->ageOn(now(config('iot.timezone')))),
             ]),
             'selectedCoop' => $selectedCoopId,
-            'realtimeMetrics' => $this->getRealtimeMetrics($selectedCoopId),
+            'realtimeMetrics' => fn () => $this->getRealtimeMetrics($selectedCoopId),
             'sensorHistory' => Inertia::defer(
                 fn () => $this->getSensorHistory($selectedCoopId, $sevenDaysAgo),
                 'charts',
@@ -71,7 +71,7 @@ class DashboardController extends Controller
                 fn () => $this->getDailyPerformance($selectedCoopId, $sevenDaysAgo),
                 'charts',
             ),
-            'deviceStatus' => $this->getDeviceStatus($selectedCoopId),
+            'deviceStatus' => fn () => $this->getDeviceStatus($selectedCoopId),
             'recentMqttMessages' => Inertia::defer(
                 fn () => $this->getRecentMqttMessages($selectedCoopId),
                 'tables',
