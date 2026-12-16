@@ -10,8 +10,10 @@ use App\Models\MqttMessage;
 use App\Models\SensorLog;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cookie;
 use Inertia\Inertia;
 use Inertia\Response;
+use Inertia\Support\Header;
 
 class DashboardController extends Controller
 {
@@ -21,7 +23,7 @@ class DashboardController extends Controller
     public function __invoke(Request $request): Response
     {
         $user = $request->user();
-        $coops = $user->coops()->get();
+        $coops = $user->coops()->orderBy('created_at')->orderBy('node_id')->get();
 
         if ($coops->isEmpty()) {
             return Inertia::render('dashboard', [
@@ -36,8 +38,15 @@ class DashboardController extends Controller
             ]);
         }
 
-        $selectedCoop = $coops->firstWhere('node_id', $request->input('coop')) ?? $coops->first();
+        $cookieName = 'dashboard_coop_'.$user->getAuthIdentifier();
+        $requestedCoop = $coops->firstWhere('node_id', '===', $request->query('coop'));
+        $rememberedCoop = $coops->firstWhere('node_id', '===', $request->cookie($cookieName));
+        $selectedCoop = $requestedCoop ?? $rememberedCoop ?? $coops->first();
         $selectedCoopId = $selectedCoop->node_id;
+        if ($requestedCoop && $requestedCoop->node_id !== $rememberedCoop?->node_id && ! $request->hasHeader(Header::PARTIAL_COMPONENT)) {
+            Cookie::queue(Cookie::forever($cookieName, $selectedCoopId));
+        }
+
         $sevenDaysAgo = Carbon::now()->subDays(7);
 
         return Inertia::render('dashboard', [
