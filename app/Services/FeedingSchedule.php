@@ -108,6 +108,28 @@ class FeedingSchedule
         });
     }
 
+    public function tare(Coop $coop, CarbonImmutable $now): FeedCommand
+    {
+        if (! self::isDeviceId($coop->node_id)) {
+            throw new InvalidArgumentException('Daftarkan Node ID ESP32 yang valid terlebih dahulu.');
+        }
+
+        return DB::transaction(function () use ($coop, $now) {
+            $coop = Coop::lockForUpdate()->findOrFail($coop->node_id);
+            if ($this->isBusy($coop, $now)) {
+                throw new InvalidArgumentException('Tunggu perintah aktif selesai sebelum mengkalibrasi.');
+            }
+
+            return FeedCommand::create([
+                'coop_id' => $coop->node_id,
+                'operation' => FeedCommand::TARE,
+                'expires_at' => $now->addSeconds(15),
+                'target_grams' => 0,
+                'status' => 'queued',
+            ]);
+        });
+    }
+
     public static function isDeviceId(string $deviceId): bool
     {
         return preg_match('/^esp32_[0-9a-f]{12}$/D', $deviceId) === 1;
@@ -116,8 +138,14 @@ class FeedingSchedule
     private function isBusy(Coop $coop, CarbonImmutable $now): bool
     {
         return FeedCommand::where('coop_id', $coop->node_id)
-            ->whereIn('status', ['queued', 'sent', 'accepted'])
-            ->where('expires_at', '>=', $now->subSeconds(45))
+            ->whereIn('status', FeedCommand::ACTIVE_STATUSES)
+            ->where(function ($query) use ($now) {
+                $query->where('expires_at', '>=', $now->subSeconds(3))
+                    ->orWhere(function ($query) use ($now) {
+                        $query->where('operation', FeedCommand::FEED)
+                            ->where('expires_at', '>=', $now->subSeconds(45));
+                    });
+            })
             ->exists();
     }
 

@@ -40,8 +40,10 @@ class FeedingMqtt
         $payload = json_encode([
             'device_id' => $command->coop_id,
             'command_id' => $command->id,
-            'target_gram' => $command->target_grams,
             'expires_at' => $command->expires_at->getTimestamp(),
+            ...($command->operation === FeedCommand::TARE
+                ? ['operation' => FeedCommand::TARE]
+                : ['target_gram' => $command->target_grams]),
         ], JSON_THROW_ON_ERROR);
         $process = new Process([
             ...$this->client('mosquitto_pub'), '-q', '1', '-t', $topic, '-s',
@@ -49,11 +51,32 @@ class FeedingMqtt
         $process->mustRun();
 
         DB::transaction(function () use ($command, $topic, $payload) {
-            FeedCommand::whereKey($command->id)->where('status', 'queued')->update(['status' => 'sent']);
+            FeedCommand::whereKey($command->id)->whereIn('status', ['queued', 'dispatching'])->update(['status' => 'sent']);
             $this->audit($topic, $payload, 1, 'sent');
         });
 
         return true;
+    }
+
+    public function dispatchTares(): void
+    {
+        FeedCommand::where('operation', FeedCommand::TARE)
+            ->where('status', 'queued')->where('expires_at', '>', now())->orderBy('id')->limit(5)
+            ->get()->each(function (FeedCommand $command) {
+                $claimed = FeedCommand::whereKey($command->id)
+                    ->where('status', 'queued')->where('expires_at', '>', now())
+                    ->update(['status' => 'dispatching']);
+                if ($claimed === 0) {
+                    return;
+                }
+
+                try {
+                    $this->send($command);
+                } catch (RuntimeException $error) {
+                    // A timeout can occur after the broker accepts the command.
+                    report($error);
+                }
+            });
     }
 
     public function receive(array $message): void
@@ -146,25 +169,39 @@ class FeedingMqtt
 
     private function acknowledge(string $deviceId, array $data): string
     {
+        $commandId = Validator::make($data, ['command_id' => ['required', 'integer', 'min:1']]);
+        if ($commandId->fails()) {
+            return 'invalid';
+        }
+        $command = FeedCommand::where('coop_id', $deviceId)->lockForUpdate()->find($commandId->validated()['command_id']);
+        if ($command === null || $command->status === 'blocked') {
+            return 'unknown_command';
+        }
+
+        $weightRules = ['nullable', 'numeric', 'between:0,10000'];
+        if ($command->operation === FeedCommand::FEED) {
+            $weightRules[] = 'required_if:status,completed';
+        }
         $validator = Validator::make($data, [
-            'command_id' => ['required', 'integer', 'min:1'],
             'status' => ['required', 'in:accepted,completed,failed,rejected'],
-            'start_grams' => ['nullable', 'numeric', 'between:0,10000', 'required_if:status,completed'],
-            'end_grams' => ['nullable', 'numeric', 'between:0,10000', 'required_if:status,completed'],
+            'start_grams' => $weightRules,
+            'end_grams' => $weightRules,
             'actuated_at_ms' => ['nullable', 'integer', 'min:1700000000000', 'max:'.((int) now()->valueOf() + 10000)],
             'reason' => ['nullable', 'string', 'max:80'],
         ]);
         if ($validator->fails()) {
             return 'invalid';
         }
-        $result = $validator->validated();
-        $command = FeedCommand::where('coop_id', $deviceId)->lockForUpdate()->find($result['command_id']);
-        if ($command === null || $command->status === 'blocked') {
-            return 'unknown_command';
-        }
+        $result = $validator->validated() + ['command_id' => $commandId->validated()['command_id']];
         if (in_array($command->status, ['completed', 'failed', 'rejected'], true)
-            || ($result['status'] === 'accepted' && ! in_array($command->status, ['queued', 'sent'], true))) {
+            || ($result['status'] === 'accepted' && ! in_array($command->status, ['queued', 'dispatching', 'sent'], true))) {
             return 'duplicate';
+        }
+
+        if ($command->operation === FeedCommand::TARE) {
+            $command->update(['status' => $result['status'], 'result' => $result]);
+
+            return 'acknowledged';
         }
 
         $result['actual_grams'] = null;

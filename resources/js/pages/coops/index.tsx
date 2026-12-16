@@ -19,7 +19,7 @@ import {
 } from '@/actions/App/Http/Controllers/CoopController';
 import DebouncedSearch from '@/components/DebouncedSearch';
 import Pagination from '@/components/Pagination';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface CoopInfo {
     node_id: string;
@@ -28,10 +28,12 @@ interface CoopInfo {
     start_date: string;
     feeding_times: string[];
     daily_target: { grams_per_bird: string; total_grams: string } | null;
+    tare_url: string | null;
     latest_command: {
         id: number;
+        operation: 'feed' | 'tare';
         target_grams: number;
-        status: string;
+        display_status: string;
         result: {
             actual_grams: number | null;
             reason?: string | null;
@@ -60,6 +62,8 @@ interface Props {
 export default function CoopsIndex({ coops, feedingTimezone, filters, success }: Props) {
     const [isOpen, setIsOpen] = useState(false);
     const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
+    const [tareCoop, setTareCoop] = useState<CoopInfo | null>(null);
+    const tareForm = useForm({ hopper_empty: false });
 
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         node_id: '',
@@ -70,6 +74,27 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
     });
 
     usePoll(30_000, { only: ['coops'] });
+    const tarePending = coops.data.some(({ latest_command }) =>
+        latest_command?.operation === 'tare' && ['queued', 'dispatching', 'sent', 'accepted'].includes(latest_command.display_status),
+    );
+    useEffect(() => {
+        if (!tarePending) {
+            return;
+        }
+
+        const poll = router.poll(2500, { only: ['coops'] });
+        return () => poll.destroy();
+    }, [tarePending]);
+
+    function submitTare(event: React.FormEvent) {
+        event.preventDefault();
+        if (tareCoop?.tare_url) {
+            tareForm.post(tareCoop.tare_url, {
+                preserveScroll: true,
+                onSuccess: () => setTareCoop(null),
+            });
+        }
+    }
 
     const handleDelete = (id: string) => {
         if (confirm('Apakah Anda yakin ingin menghapus kandang ini? Data terkait akan ikut terhapus.')) {
@@ -235,9 +260,12 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                                 )}
                                                 {coop.latest_command && (
                                                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                                                        Perintah #{coop.latest_command.id} · {coop.latest_command.target_grams.toLocaleString('id-ID')} g
-                                                        {' · '}{commandStatus[coop.latest_command.status] ?? coop.latest_command.status}
-                                                        {coop.latest_command.status !== 'completed' && coop.latest_command.result?.reason && (
+                                                        {coop.latest_command.operation === 'tare'
+                                                            ? `Kalibrasi nol #${coop.latest_command.id}`
+                                                            : `Perintah #${coop.latest_command.id} · ${coop.latest_command.target_grams.toLocaleString('id-ID')} g`}
+                                                        {' · '}{commandStatus[coop.latest_command.display_status] ?? coop.latest_command.display_status}
+                                                        {coop.latest_command.operation === 'tare' && coop.latest_command.display_status === 'completed' && ' · Titik nol tersimpan'}
+                                                        {coop.latest_command.display_status !== 'completed' && coop.latest_command.result?.reason && (
                                                             <> · {commandReason[coop.latest_command.result.reason] ?? coop.latest_command.result.reason}</>
                                                         )}
                                                         {coop.latest_command.result?.measurement_error === 'end_weight_above_start' && (
@@ -251,6 +279,20 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                             </td>
                                             <td className="px-6 py-4 text-sm text-right">
                                                 <div className="flex justify-end gap-2">
+                                                    {coop.tare_url && (
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="outline"
+                                                            onClick={() => {
+                                                                tareForm.reset();
+                                                                tareForm.clearErrors();
+                                                                setTareCoop(coop);
+                                                            }}
+                                                        >
+                                                            Kalibrasi nol
+                                                        </Button>
+                                                    )}
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
@@ -296,6 +338,36 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                     />
                 </div>
             </div>
+
+            <Dialog open={tareCoop !== null} onOpenChange={(open) => { if (!open && !tareForm.processing) setTareCoop(null); }}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Kalibrasi nol {tareCoop?.coop_name}</DialogTitle>
+                        <DialogDescription>
+                            Kosongkan hopper dan biarkan timbangan stabil sampai ESP32 mengonfirmasi titik nol tersimpan.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form className="grid gap-4" onSubmit={submitTare}>
+                        <Label className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                checked={tareForm.data.hopper_empty}
+                                onChange={(event) => tareForm.setData('hopper_empty', event.target.checked)}
+                                disabled={tareForm.processing}
+                                required
+                            />
+                            Hopper sudah kosong dan tidak sedang disentuh
+                        </Label>
+                        {tareForm.errors.hopper_empty && <p role="alert" className="text-sm text-destructive">{tareForm.errors.hopper_empty}</p>}
+                        <DialogFooter>
+                            <Button type="button" variant="outline" disabled={tareForm.processing} onClick={() => setTareCoop(null)}>Batal</Button>
+                            <Button type="submit" disabled={!tareForm.data.hopper_empty || tareForm.processing}>
+                                {tareForm.processing ? 'Mengirim…' : 'Kirim kalibrasi'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {/* Create / Edit Modal Dialog */}
             <Dialog open={isOpen} onOpenChange={setIsOpen}>
@@ -450,6 +522,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
 const commandStatus: Record<string, string> = {
     queued: 'Antrean',
+    dispatching: 'Mengirim ke broker',
     sent: 'Terkirim',
     accepted: 'Diproses ESP32',
     completed: 'Selesai',
@@ -465,6 +538,7 @@ const commandReason: Record<string, string> = {
     invalid_target: 'Target di luar jangkauan perangkat',
     scale_calibrating: 'Timbangan sedang dikalibrasi',
     scale_not_ready: 'Pembacaan timbangan belum siap atau belum stabil',
+    scale_timeout: 'HX711 tidak mengirim cukup sampel untuk kalibrasi',
     scale_unavailable: 'Pembacaan timbangan terhenti saat katup terbuka',
     storage_error: 'ESP32 gagal menyimpan perintah',
     device_restarted: 'ESP32 sempat restart saat sesi berlangsung',

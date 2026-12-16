@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\Coop;
 use App\Models\FeedCommand;
 use App\Services\FeedingSchedule;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 class CoopController extends Controller
 {
@@ -41,7 +44,8 @@ class CoopController extends Controller
             ...$coop->toArray(),
             'feeding_times' => $times->get($coop->node_id, collect())->pluck('feed_time')->map(fn (string $time) => substr($time, 0, 5))->all(),
             'daily_target' => $targets->get($coop->node_id),
-            'latest_command' => $commands->get($coop->node_id)?->only(['id', 'target_grams', 'status', 'result']),
+            'latest_command' => $commands->get($coop->node_id)?->only(['id', 'operation', 'target_grams', 'display_status', 'result']),
+            'tare_url' => FeedingSchedule::isDeviceId($coop->node_id) ? route('coops.tare', $coop, absolute: false) : null,
         ]);
 
         return inertia('coops/index', [
@@ -51,6 +55,20 @@ class CoopController extends Controller
                 'search' => $search,
             ],
         ]);
+    }
+
+    public function tare(Request $request, Coop $coop, FeedingSchedule $feeding): RedirectResponse
+    {
+        abort_unless($request->user()->coops()->whereKey($coop->node_id)->exists(), 404);
+        $request->validate(['hopper_empty' => 'accepted'], ['hopper_empty.accepted' => 'Pastikan hopper sudah kosong.']);
+
+        try {
+            $feeding->tare($coop, CarbonImmutable::now('UTC'));
+        } catch (InvalidArgumentException $error) {
+            throw ValidationException::withMessages(['hopper_empty' => $error->getMessage()]);
+        }
+
+        return back();
     }
 
     /**

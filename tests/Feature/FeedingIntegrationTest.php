@@ -8,6 +8,65 @@ use App\Services\FeedingSchedule;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
+test('the owner can tare an empty hopper with feeding disabled', function () {
+    config(['iot.enabled' => false]);
+    $owner = User::factory()->create();
+    $coop = Coop::factory()->create(['node_id' => 'esp32_001122334455', 'user_id' => $owner->id]);
+    $url = route('coops.tare', $coop);
+
+    $this->actingAs($owner)->post($url, ['hopper_empty' => false])->assertSessionHasErrors('hopper_empty');
+    $this->post($url, ['hopper_empty' => true])->assertSessionHasNoErrors();
+    $this->post($url, ['hopper_empty' => true])->assertSessionHasErrors('hopper_empty');
+    $this->actingAs(User::factory()->create())->post($url, ['hopper_empty' => true])->assertNotFound();
+    $this->assertDatabaseCount('feed_commands', 1);
+    $this->assertDatabaseHas('feed_commands', ['coop_id' => $coop->node_id, 'operation' => FeedCommand::TARE, 'status' => 'queued']);
+});
+
+test('tare completion records the device response without a feeding or actuation log', function () {
+    $coop = Coop::factory()->create(['node_id' => 'esp32_001122334455']);
+    $command = app(FeedingSchedule::class)->tare($coop, CarbonImmutable::now('UTC'));
+    $message = [
+        'topic' => "smartfarm/devices/{$coop->node_id}/ack",
+        'qos' => 1,
+        'payload' => json_encode([
+            'device_id' => $coop->node_id,
+            'command_id' => $command->id,
+            'status' => 'completed',
+            'reason' => 'tare_complete',
+        ], JSON_THROW_ON_ERROR),
+    ];
+
+    app(FeedingMqtt::class)->receive($message);
+    app(FeedingMqtt::class)->receive($message);
+
+    expect($command->fresh()->result['reason'])->toBe('tare_complete')
+        ->and($command->fresh()->status)->toBe('completed');
+    $this->assertDatabaseCount('feeding_logs', 0);
+    $this->assertDatabaseCount('actuation_logs', 0);
+    $this->assertDatabaseHas('mqtt_messages', ['status' => 'duplicate']);
+});
+
+test('the listener claims a tare once and leaves expired or feeding commands untouched', function () {
+    $now = CarbonImmutable::now('UTC');
+    $this->travelTo($now);
+    $coop = Coop::factory()->create(['node_id' => 'esp32_001122334455']);
+    $schedule = app(FeedingSchedule::class);
+    $expired = $schedule->tare($coop, $now->subMinute());
+    $tare = $schedule->tare($coop, $now);
+    $otherCoop = Coop::factory()->create(['node_id' => 'esp32_001122334456']);
+    $feed = $schedule->manual($otherCoop->node_id, 120, $now);
+    $mqtt = $this->partialMock(FeedingMqtt::class, function ($mock) use ($tare) {
+        $mock->shouldReceive('send')->once()->withArgs(fn (FeedCommand $command) => $command->is($tare))->andReturnTrue();
+    });
+
+    $mqtt->dispatchTares();
+    $mqtt->dispatchTares();
+
+    expect($tare->fresh()->status)->toBe('dispatching')
+        ->and($expired->fresh()->status)->toBe('queued')
+        ->and($feed->fresh()->status)->toBe('queued');
+});
+
 test('a coop owner can save and clear unique feeding times', function () {
     $user = User::factory()->create();
     $this->actingAs($user);

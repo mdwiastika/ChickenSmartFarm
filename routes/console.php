@@ -18,9 +18,20 @@ Artisan::command('iot:listen', function (FeedingMqtt $mqtt) {
     $subscriber = $mqtt->subscriber();
     $subscriber->start();
     $buffer = '';
+    $nextTareCheck = 0;
 
     try {
-        foreach ($subscriber->getIterator() as $stream => $chunk) {
+        foreach ($subscriber->getIterator(Process::ITER_NON_BLOCKING) as $stream => $chunk) {
+            if (hrtime(true) >= $nextTareCheck) {
+                $mqtt->dispatchTares();
+                $nextTareCheck = hrtime(true) + 1_000_000_000;
+            }
+            if ($chunk === '') {
+                usleep(100_000);
+
+                continue;
+            }
+
             if ($stream === Process::ERR) {
                 $this->output->write($chunk, false, Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
 
@@ -50,12 +61,12 @@ Artisan::command('iot:tick', function (FeedingSchedule $feeding, FeedingMqtt $mq
     }
 
     $now = CarbonImmutable::now('UTC');
-    FeedCommand::whereIn('status', ['queued', 'sent', 'accepted'])
+    FeedCommand::whereIn('status', FeedCommand::ACTIVE_STATUSES)
         ->where('expires_at', '<', $now->subSeconds(45))
         ->update(['status' => 'unconfirmed']);
     $feeding->prepare($now);
 
-    FeedCommand::where('status', 'queued')->where('expires_at', '>', $now)->lazyById()
+    FeedCommand::where('operation', FeedCommand::FEED)->where('status', 'queued')->where('expires_at', '>', $now)->lazyById()
         ->each(function (FeedCommand $command) use ($mqtt) {
             try {
                 $mqtt->send($command);
