@@ -186,7 +186,7 @@ class DashboardController extends Controller
     /**
      * Get the latest device status for the coop.
      *
-     * @return array{connection_status: string, power_status: string, last_seen: string}|null
+     * @return array{connection_status: string, power_status: string, last_seen: string, components: array{sht31: string, load_cell: string, servo_pwm: string}|null}|null
      */
     private function getDeviceStatus(string $coopId): ?array
     {
@@ -204,6 +204,7 @@ class DashboardController extends Controller
             'connection_status' => $stale ? 'offline' : $latest->connection_status,
             'power_status' => $stale ? 'unknown' : $latest->power_status,
             'last_seen' => $latest->last_seen->toIso8601String(),
+            'components' => ! $stale && $latest->connection_status === 'online' ? $latest->component_health : null,
         ];
     }
 

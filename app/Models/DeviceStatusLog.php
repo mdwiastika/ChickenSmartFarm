@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['coop_id', 'node_id', 'connection_status', 'power_status', 'last_seen'])]
+#[Fillable(['coop_id', 'node_id', 'connection_status', 'power_status', 'last_seen', 'component_health'])]
 class DeviceStatusLog extends Model
 {
     /** @use HasFactory<DeviceStatusLogFactory> */
@@ -28,6 +28,7 @@ class DeviceStatusLog extends Model
     {
         return [
             'last_seen' => 'datetime',
+            'component_health' => 'array',
         ];
     }
 

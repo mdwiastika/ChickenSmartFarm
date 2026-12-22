@@ -150,6 +150,10 @@ class FeedingMqtt
     {
         $validator = Validator::make($data, [
             'sampled_at' => ['required', 'integer', 'min:1700000000', 'max:'.(now()->getTimestamp() + 10)],
+            'health' => ['sometimes', 'required', 'array:sht31,load_cell,servo_pwm', 'required_array_keys:sht31,load_cell,servo_pwm'],
+            'health.sht31' => ['required_with:health', 'string', 'in:ok,unavailable'],
+            'health.load_cell' => ['required_with:health', 'string', 'in:ok,unstable,uncalibrated,calibrating,unavailable'],
+            'health.servo_pwm' => ['required_with:health', 'string', 'in:active,unavailable'],
         ]);
         if ($validator->fails()) {
             return 'invalid';
@@ -175,6 +179,7 @@ class FeedingMqtt
             'connection_status' => 'online',
             'power_status' => 'on',
             'last_seen' => $seenAt,
+            'component_health' => $heartbeat['health'] ?? null,
         ]);
 
         return 'received';

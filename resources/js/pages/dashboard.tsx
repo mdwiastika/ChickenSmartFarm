@@ -99,6 +99,13 @@ interface DeviceStatus {
     connection_status: string;
     power_status: string;
     last_seen: string;
+    components: ComponentHealth | null;
+}
+
+interface ComponentHealth {
+    sht31: 'ok' | 'unavailable';
+    load_cell: 'ok' | 'unstable' | 'uncalibrated' | 'calibrating' | 'unavailable';
+    servo_pwm: 'active' | 'unavailable';
 }
 
 interface MqttMessageEntry {
@@ -331,6 +338,44 @@ function CoopSelector({
 // ─── Shared panel class ──────────────────────────────────────────
 const panelClass = 'min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6 dark:border-white/[0.06] dark:bg-slate-900/80 dark:shadow-none dark:backdrop-blur-xl';
 const subPanelClass = 'rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/60 dark:bg-slate-800/50 dark:ring-white/[0.06]';
+
+const componentStatusLabels = {
+    ok: { label: 'ON', color: 'text-emerald-700 dark:text-emerald-400' },
+    active: { label: 'PWM aktif', color: 'text-emerald-700 dark:text-emerald-400' },
+    unstable: { label: 'Berat belum stabil', color: 'text-amber-700 dark:text-amber-400' },
+    uncalibrated: { label: 'Perlu kalibrasi nol', color: 'text-amber-700 dark:text-amber-400' },
+    calibrating: { label: 'Sedang dikalibrasi', color: 'text-amber-700 dark:text-amber-400' },
+    unavailable: { label: 'Tidak terbaca', color: 'text-red-700 dark:text-red-400' },
+    unknown: { label: 'Belum ada laporan', color: 'text-muted-foreground' },
+} as const;
+
+function ComponentStatusPanel({ components }: { components: ComponentHealth | null }) {
+    const items = [
+        { label: 'Servo', status: components?.servo_pwm },
+        { label: 'Suhu & kelembapan', status: components?.sht31 },
+        { label: 'Load cell', status: components?.load_cell },
+    ] as const;
+
+    return (
+        <section className={panelClass} aria-labelledby="component-status-title">
+            <h2 id="component-status-title" className="mb-3 text-base font-semibold text-slate-900 dark:text-white">Status Komponen</h2>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {items.map(({ label, status }) => {
+                    const badge = componentStatusLabels[status ?? 'unknown'];
+                    const badgeLabel = label === 'Servo' && status === 'unavailable' ? 'PWM tidak aktif' : badge.label;
+
+                    return (
+                        <div key={label} className={subPanelClass}>
+                            <dt className="text-sm font-medium">{label}</dt>
+                            <dd className={`mt-1 text-sm font-semibold ${badge.color}`}>{badgeLabel}</dd>
+                            {label === 'Servo' && <dd className="mt-1 text-xs text-muted-foreground">Gerak dan daya servo belum terukur.</dd>}
+                        </div>
+                    );
+                })}
+            </dl>
+        </section>
+    );
+}
 
 // ─── Main Dashboard ──────────────────────────────────────────────
 const grams = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
@@ -597,6 +642,10 @@ export default function Dashboard({
                                 accentColor="#8b5cf6"
                             />
                         </div>
+
+                        <ComponentStatusPanel components={
+                            deviceStatus?.connection_status === 'online' && !isInactive ? (deviceStatus.components ?? null) : null
+                        } />
 
                         {/* ───── THI Status Bar ───── */}
                         {thiStatus && realtimeMetrics && (
