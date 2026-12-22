@@ -18,13 +18,13 @@ Artisan::command('iot:listen', function (FeedingMqtt $mqtt) {
     $subscriber = $mqtt->subscriber();
     $subscriber->start();
     $buffer = '';
-    $nextTareCheck = 0;
+    $nextDeviceCommandCheck = 0;
 
     try {
         foreach ($subscriber->getIterator(Process::ITER_NON_BLOCKING) as $stream => $chunk) {
-            if (hrtime(true) >= $nextTareCheck) {
-                $mqtt->dispatchTares();
-                $nextTareCheck = hrtime(true) + 1_000_000_000;
+            if (hrtime(true) >= $nextDeviceCommandCheck) {
+                $mqtt->dispatchDeviceCommands();
+                $nextDeviceCommandCheck = hrtime(true) + 1_000_000_000;
             }
             if ($chunk === '') {
                 usleep(100_000);
@@ -62,7 +62,7 @@ Artisan::command('iot:tick', function (FeedingSchedule $feeding, FeedingMqtt $mq
 
     $now = CarbonImmutable::now('UTC');
     FeedCommand::whereIn('status', FeedCommand::ACTIVE_STATUSES)
-        ->where('expires_at', '<', $now->subSeconds(45))
+        ->where('expires_at', '<', $now->subSeconds(FeedCommand::FEED_RESULT_GRACE_SECONDS))
         ->update(['status' => 'unconfirmed']);
     $feeding->prepare($now);
 

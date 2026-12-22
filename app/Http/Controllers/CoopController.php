@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Coop;
 use App\Models\FeedCommand;
+use App\Services\FeederSettings;
 use App\Services\FeedingSchedule;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -37,15 +38,24 @@ class CoopController extends Controller
         $targets = DB::table('daily_feed_targets')->whereIn('coop_id', $coopIds)
             ->where('feeding_date', now(config('iot.timezone'))->toDateString())
             ->get()->keyBy('coop_id');
-        $commands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)->groupBy('coop_id'))
+        $commands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
+            ->where('operation', '!=', FeedCommand::SETTINGS)->groupBy('coop_id'))
             ->get()->keyBy('coop_id');
+        $settingsCommands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
+            ->where('operation', FeedCommand::SETTINGS)->groupBy('coop_id'))
+            ->get()->keyBy('coop_id');
+        $now = CarbonImmutable::now('UTC');
 
         $coops->through(fn (Coop $coop) => [
-            ...$coop->toArray(),
+            ...Arr::except($coop->toArray(), 'device_settings'),
             'feeding_times' => $times->get($coop->node_id, collect())->pluck('feed_time')->map(fn (string $time) => substr($time, 0, 5))->all(),
             'daily_target' => $targets->get($coop->node_id),
             'latest_command' => $commands->get($coop->node_id)?->only(['id', 'operation', 'target_grams', 'display_status', 'result']),
             'tare_url' => FeedingSchedule::isDeviceId($coop->node_id) ? route('coops.tare', $coop, absolute: false) : null,
+            'device_settings_url' => FeedingSchedule::isDeviceId($coop->node_id) ? route('coops.device-settings', $coop, absolute: false) : null,
+            'device_settings' => $coop->device_settings['values'] ?? null,
+            'device_settings_online' => FeederSettings::recentlyReported($coop, $now),
+            'latest_settings_command' => $settingsCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
         ]);
 
         return inertia('coops/index', [
@@ -66,6 +76,21 @@ class CoopController extends Controller
             $feeding->tare($coop, CarbonImmutable::now('UTC'));
         } catch (InvalidArgumentException $error) {
             throw ValidationException::withMessages(['hopper_empty' => $error->getMessage()]);
+        }
+
+        return back();
+    }
+
+    public function deviceSettings(Request $request, Coop $coop, FeedingSchedule $feeding): RedirectResponse
+    {
+        abort_unless($request->user()->coops()->whereKey($coop->node_id)->exists(), 404);
+        $request->validate(['hopper_empty' => ['sometimes', 'boolean']]);
+        $settings = FeederSettings::integers(FeederSettings::validator($request->all())->validate());
+
+        try {
+            $feeding->configureDevice($coop, $settings, $request->boolean('hopper_empty'), CarbonImmutable::now('UTC'));
+        } catch (InvalidArgumentException $error) {
+            throw ValidationException::withMessages(['settings' => $error->getMessage()]);
         }
 
         return back();

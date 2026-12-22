@@ -15,6 +15,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('feeding-logs.measurement.update');
     Route::resource('coops', CoopController::class);
     Route::post('coops/{coop}/tare', [CoopController::class, 'tare'])->name('coops.tare');
+    Route::post('coops/{coop}/device-settings', [CoopController::class, 'deviceSettings'])->name('coops.device-settings');
     Route::resource('fuzzy-rules', FuzzyRuleController::class)->except(['create', 'show', 'edit']);
     Route::get('reports/fcr', [FcrReportController::class, 'index'])->name('reports.fcr');
 });

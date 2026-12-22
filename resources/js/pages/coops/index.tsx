@@ -10,7 +10,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Head, router, useForm, usePoll } from '@inertiajs/react';
-import { Edit, Plus, Trash2 } from 'lucide-react';
+import { Edit, Plus, Settings2, Trash2 } from 'lucide-react';
 import {
     destroy as coopDestroy,
     index as coopIndex,
@@ -30,6 +30,10 @@ interface CoopInfo {
     feeding_times: string[];
     daily_target: { grams_per_bird: string; total_grams: string } | null;
     tare_url: string | null;
+    device_settings_url: string | null;
+    device_settings: DeviceSettings | null;
+    device_settings_online: boolean;
+    latest_settings_command: CommandStatus | null;
     latest_command: {
         id: number;
         operation: 'feed' | 'tare';
@@ -41,6 +45,20 @@ interface CoopInfo {
             measurement_error?: string;
         } | null;
     } | null;
+}
+
+interface DeviceSettings {
+    servo_open_deg: number;
+    servo_closed_deg: number;
+    close_lead_grams: number;
+    tolerance_grams: number;
+    max_open_seconds: number;
+}
+
+interface CommandStatus {
+    id: number;
+    display_status: string;
+    result: { reason?: string | null } | null;
 }
 
 interface PaginatedCoops {
@@ -94,6 +112,129 @@ function CoopFeedingDetails({ coop }: { coop: CoopInfo }) {
     );
 }
 
+const pendingStatuses = ['queued', 'dispatching', 'sent', 'accepted'];
+
+const deviceFields = [
+    { key: 'servo_open_deg', label: 'Sudut buka (°)', min: 5, max: 180 },
+    { key: 'servo_closed_deg', label: 'Sudut tutup (°)', min: 0, max: 175 },
+    { key: 'close_lead_grams', label: 'Kompensasi tutup (g)', min: 0, max: 30 },
+    { key: 'tolerance_grams', label: 'Toleransi target (g)', min: 1, max: 10 },
+    { key: 'max_open_seconds', label: 'Batas waktu buka (detik)', min: 5, max: 60 },
+] as const;
+
+function DeviceSettingsStatus({ command }: { command: CommandStatus | null }) {
+    if (!command) {
+        return null;
+    }
+
+    const status = command.display_status === 'completed'
+        ? 'Setelan tersimpan di ESP32'
+        : (commandStatus[command.display_status] ?? command.display_status);
+    const reason = command.result?.reason;
+
+    return (
+        <p role="status" className="text-xs wrap-anywhere text-muted-foreground">
+            {`Setelan #${command.id} · ${status}`}
+            {command.display_status !== 'completed' && reason && ` · ${commandReason[reason] ?? reason}`}
+        </p>
+    );
+}
+
+function DeviceSettingsDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void }) {
+    const active = coop.device_settings;
+    const form = useForm({
+        servo_open_deg: String(active?.servo_open_deg ?? ''),
+        servo_closed_deg: String(active?.servo_closed_deg ?? ''),
+        close_lead_grams: String(active?.close_lead_grams ?? ''),
+        tolerance_grams: String(active?.tolerance_grams ?? ''),
+        max_open_seconds: String(active?.max_open_seconds ?? ''),
+        hopper_empty: false,
+    });
+    const pending = pendingStatuses.includes(coop.latest_settings_command?.display_status ?? '');
+    const available = active !== null && coop.device_settings_online;
+    const closedAngleChanged = active !== null && Number(form.data.servo_closed_deg) !== active.servo_closed_deg;
+    const requestError = (form.errors as typeof form.errors & { settings?: string }).settings ?? form.errors.hopper_empty;
+
+    function submit(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (!coop.device_settings_url || !available || pending) {
+            return;
+        }
+
+        form.post(coop.device_settings_url, { preserveScroll: true, onSuccess: onClose });
+    }
+
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !form.processing) {
+                    onClose();
+                }
+            }}
+        >
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Setelan aktuator {coop.coop_name}</DialogTitle>
+                    <DialogDescription>
+                        Sudut buka dipakai pada sesi berikutnya. Kompensasi memulai penutupan sebelum target tercapai.
+                    </DialogDescription>
+                </DialogHeader>
+                {!available && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                        {active ? 'Tunggu ESP32 kembali online untuk mengirim setelan.' : 'Tunggu ESP32 melaporkan setelannya setelah firmware terbaru dipasang.'}
+                    </p>
+                )}
+                <DeviceSettingsStatus command={coop.latest_settings_command} />
+                {active && (
+                    <form className="grid gap-4" onSubmit={submit}>
+                        <fieldset disabled={!available || pending || form.processing} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                            {deviceFields.map(({ key, label, min, max }) => (
+                                <div key={key} className="space-y-1.5">
+                                    <Label htmlFor={key}>{label}</Label>
+                                    <Input
+                                        id={key}
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={min}
+                                        max={max}
+                                        step="1"
+                                        required
+                                        value={form.data[key]}
+                                        aria-invalid={Boolean(form.errors[key])}
+                                        onChange={(event) => form.setData(key, event.target.value)}
+                                    />
+                                    {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
+                                </div>
+                            ))}
+                        </fieldset>
+                        {closedAngleChanged && (
+                            <Label className="items-start">
+                                <input
+                                    type="checkbox"
+                                    checked={form.data.hopper_empty}
+                                    onChange={(event) => form.setData('hopper_empty', event.target.checked)}
+                                    disabled={!available || pending || form.processing}
+                                    required
+                                />
+                                Hopper sudah kosong dan jalur gerak katup bebas.
+                            </Label>
+                        )}
+                        {requestError && <p role="alert" className="text-sm text-destructive">{requestError}</p>}
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Tutup</Button>
+                            <Button type="submit" disabled={!available || pending || form.processing || (closedAngleChanged && !form.data.hopper_empty)}>
+                                {form.processing ? 'Mengirim…' : 'Kirim ke ESP32'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 const coopDateFormat = new Intl.DateTimeFormat('id-ID', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
 });
@@ -102,7 +243,9 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
     const [isOpen, setIsOpen] = useState(false);
     const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
     const [tareCoop, setTareCoop] = useState<CoopInfo | null>(null);
+    const [settingsNodeId, setSettingsNodeId] = useState<string | null>(null);
     const tareForm = useForm({ hopper_empty: false });
+    const settingsCoop = coops.data.find(({ node_id }) => node_id === settingsNodeId);
 
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         node_id: '',
@@ -113,18 +256,19 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
     });
 
     usePoll(30_000, { only: ['coops'] });
-    const tarePending = coops.data.some(({ latest_command }) =>
-        latest_command?.operation === 'tare' && ['queued', 'dispatching', 'sent', 'accepted'].includes(latest_command.display_status),
+    const maintenancePending = coops.data.some(({ latest_command, latest_settings_command }) =>
+        (latest_command?.operation === 'tare' && pendingStatuses.includes(latest_command.display_status))
+        || pendingStatuses.includes(latest_settings_command?.display_status ?? ''),
     );
     useEffect(() => {
-        if (!tarePending) {
+        if (!maintenancePending && settingsNodeId === null) {
             return;
         }
 
         const poll = router.poll(2500, { only: ['coops'] });
 
         return () => poll.destroy();
-    }, [tarePending]);
+    }, [maintenancePending, settingsNodeId]);
 
     function submitTare(event: React.FormEvent) {
         event.preventDefault();
@@ -200,6 +344,12 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
     const renderActions = (coop: CoopInfo) => (
         <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            {coop.device_settings_url && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setSettingsNodeId(coop.node_id)}>
+                    <Settings2 className="size-4" />
+                    Setelan alat
+                </Button>
+            )}
             {coop.tare_url && (
                 <Button type="button" size="sm" variant="outline" onClick={() => {
                     tareForm.reset();
@@ -294,7 +444,10 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                     </div>
                                     <div className="col-span-2">
                                         <dt className="text-xs text-muted-foreground">Jadwal dan Target Pakan</dt>
-                                        <dd><CoopFeedingDetails coop={coop} /></dd>
+                                        <dd className="space-y-1">
+                                            <CoopFeedingDetails coop={coop} />
+                                            <DeviceSettingsStatus command={coop.latest_settings_command} />
+                                        </dd>
                                     </div>
                                 </dl>
                                 {renderActions(coop)}
@@ -351,6 +504,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                             </td>
                                             <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
                                                 <CoopFeedingDetails coop={coop} />
+                                                <DeviceSettingsStatus command={coop.latest_settings_command} />
                                             </td>
                                             <td className="px-6 py-4 text-sm text-right">
                                                 {renderActions(coop)}
@@ -382,6 +536,14 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                     />
                 </div>
             </div>
+
+            {settingsCoop && (
+                <DeviceSettingsDialog
+                    key={`${settingsCoop.node_id}-${settingsCoop.device_settings !== null}`}
+                    coop={settingsCoop}
+                    onClose={() => setSettingsNodeId(null)}
+                />
+            )}
 
             <Dialog
                 open={tareCoop !== null}
@@ -587,6 +749,8 @@ const commandReason: Record<string, string> = {
     device_busy: 'ESP32 masih menangani sesi sebelumnya',
     insufficient_stock: 'Stok hopper kurang dari target',
     invalid_target: 'Target di luar jangkauan perangkat',
+    invalid_settings: 'Nilai setelan di luar batas perangkat',
+    hopper_not_empty: 'Hopper harus kosong untuk mengubah sudut tutup',
     scale_calibrating: 'Timbangan sedang dikalibrasi',
     scale_not_ready: 'Pembacaan timbangan belum siap atau belum stabil',
     scale_timeout: 'HX711 tidak mengirim cukup sampel untuk kalibrasi',

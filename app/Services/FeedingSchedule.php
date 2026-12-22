@@ -7,6 +7,7 @@ use App\Models\FeedCommand;
 use App\Models\SensorLog;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class FeedingSchedule
@@ -130,6 +131,36 @@ class FeedingSchedule
         });
     }
 
+    /** @param array<string, int> $settings */
+    public function configureDevice(Coop $coop, array $settings, bool $hopperEmpty, CarbonImmutable $now): FeedCommand
+    {
+        if (! self::isDeviceId($coop->node_id)) {
+            throw new InvalidArgumentException('Daftarkan Node ID ESP32 yang valid terlebih dahulu.');
+        }
+
+        return DB::transaction(function () use ($coop, $settings, $hopperEmpty, $now) {
+            $coop = Coop::lockForUpdate()->findOrFail($coop->node_id);
+            if (! FeederSettings::recentlyReported($coop, $now)) {
+                throw new InvalidArgumentException('Tunggu ESP32 dengan firmware terbaru terhubung dan melaporkan setelannya.');
+            }
+            if ($this->isBusy($coop, $now)) {
+                throw new InvalidArgumentException('Tunggu perintah aktif selesai sebelum mengubah pengaturan alat.');
+            }
+            if ($settings['servo_closed_deg'] !== $coop->device_settings['values']['servo_closed_deg'] && ! $hopperEmpty) {
+                throw ValidationException::withMessages(['hopper_empty' => 'Kosongkan hopper sebelum mengubah sudut tutup.']);
+            }
+
+            return FeedCommand::create([
+                'coop_id' => $coop->node_id,
+                'operation' => FeedCommand::SETTINGS,
+                'expires_at' => $now->addSeconds(15),
+                'target_grams' => 0,
+                'status' => 'queued',
+                'parameters' => ['settings' => $settings, 'hopper_empty' => $hopperEmpty],
+            ]);
+        });
+    }
+
     public static function isDeviceId(string $deviceId): bool
     {
         return preg_match('/^esp32_[0-9a-f]{12}$/D', $deviceId) === 1;
@@ -143,7 +174,7 @@ class FeedingSchedule
                 $query->where('expires_at', '>=', $now->subSeconds(3))
                     ->orWhere(function ($query) use ($now) {
                         $query->where('operation', FeedCommand::FEED)
-                            ->where('expires_at', '>=', $now->subSeconds(45));
+                            ->where('expires_at', '>=', $now->subSeconds(FeedCommand::FEED_RESULT_GRACE_SECONDS));
                     });
             })
             ->exists();

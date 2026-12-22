@@ -59,8 +59,8 @@ test('the listener claims a tare once and leaves expired or feeding commands unt
         $mock->shouldReceive('send')->once()->withArgs(fn (FeedCommand $command) => $command->is($tare))->andReturnTrue();
     });
 
-    $mqtt->dispatchTares();
-    $mqtt->dispatchTares();
+    $mqtt->dispatchDeviceCommands();
+    $mqtt->dispatchDeviceCommands();
 
     expect($tare->fresh()->status)->toBe('dispatching')
         ->and($expired->fresh()->status)->toBe('queued')

@@ -42,6 +42,7 @@ class Coop extends Model
         return [
             'start_date' => 'date',
             'population' => 'integer',
+            'device_settings' => 'array',
         ];
     }
 

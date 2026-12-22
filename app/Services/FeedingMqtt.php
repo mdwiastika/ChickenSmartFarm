@@ -41,9 +41,11 @@ class FeedingMqtt
             'device_id' => $command->coop_id,
             'command_id' => $command->id,
             'expires_at' => $command->expires_at->getTimestamp(),
-            ...($command->operation === FeedCommand::TARE
-                ? ['operation' => FeedCommand::TARE]
-                : ['target_gram' => $command->target_grams]),
+            ...match ($command->operation) {
+                FeedCommand::TARE => ['operation' => FeedCommand::TARE],
+                FeedCommand::SETTINGS => ['operation' => FeedCommand::SETTINGS, ...$command->parameters],
+                default => ['target_gram' => $command->target_grams],
+            },
         ], JSON_THROW_ON_ERROR);
         $process = new Process([
             ...$this->client('mosquitto_pub'), '-q', '1', '-t', $topic, '-s',
@@ -58,9 +60,9 @@ class FeedingMqtt
         return true;
     }
 
-    public function dispatchTares(): void
+    public function dispatchDeviceCommands(): void
     {
-        FeedCommand::where('operation', FeedCommand::TARE)
+        FeedCommand::whereIn('operation', [FeedCommand::TARE, FeedCommand::SETTINGS])
             ->where('status', 'queued')->where('expires_at', '>', now())->orderBy('id')->limit(5)
             ->get()->each(function (FeedCommand $command) {
                 $claimed = FeedCommand::whereKey($command->id)
@@ -107,8 +109,8 @@ class FeedingMqtt
 
             $status = match ($type) {
                 'telemetry' => $this->telemetry($deviceId, $data),
-                'heartbeat' => $this->heartbeat($deviceId, $data),
-                'ack' => $this->acknowledge($deviceId, $data),
+                'heartbeat' => $this->heartbeat($coop, $data),
+                'ack' => $this->acknowledge($coop, $data),
             };
             $this->audit($topic, $payload, $qos, $status);
         });
@@ -144,7 +146,7 @@ class FeedingMqtt
         return $inserted ? 'received' : 'duplicate';
     }
 
-    private function heartbeat(string $deviceId, array $data): string
+    private function heartbeat(Coop $coop, array $data): string
     {
         $validator = Validator::make($data, [
             'sampled_at' => ['required', 'integer', 'min:1700000000', 'max:'.(now()->getTimestamp() + 10)],
@@ -152,13 +154,24 @@ class FeedingMqtt
         if ($validator->fails()) {
             return 'invalid';
         }
-        $seenAt = CarbonImmutable::createFromTimestampUTC($validator->validated()['sampled_at']);
-        if (DeviceStatusLog::where('coop_id', $deviceId)->where('last_seen', '>=', $seenAt)->exists()) {
+        $settings = null;
+        if (array_key_exists('settings', $data) || array_key_exists('settings_revision', $data)) {
+            $settings = $this->reportedSettings($data);
+            if ($settings === null) {
+                return 'invalid';
+            }
+        }
+        $heartbeat = $validator->validated();
+        $seenAt = CarbonImmutable::createFromTimestampUTC($heartbeat['sampled_at']);
+        if (DeviceStatusLog::where('coop_id', $coop->node_id)->where('last_seen', '>=', $seenAt)->exists()) {
             return 'duplicate';
         }
+        if ($settings !== null && ! $this->recordHeartbeatSettings($coop, $data['settings_revision'], $settings, $seenAt->getTimestamp())) {
+            return 'invalid';
+        }
         DeviceStatusLog::create([
-            'coop_id' => $deviceId,
-            'node_id' => $deviceId,
+            'coop_id' => $coop->node_id,
+            'node_id' => $coop->node_id,
             'connection_status' => 'online',
             'power_status' => 'on',
             'last_seen' => $seenAt,
@@ -167,8 +180,9 @@ class FeedingMqtt
         return 'received';
     }
 
-    private function acknowledge(string $deviceId, array $data): string
+    private function acknowledge(Coop $coop, array $data): string
     {
+        $deviceId = $coop->node_id;
         $commandId = Validator::make($data, ['command_id' => ['required', 'integer', 'min:1']]);
         if ($commandId->fails()) {
             return 'invalid';
@@ -198,7 +212,19 @@ class FeedingMqtt
             return 'duplicate';
         }
 
-        if ($command->operation === FeedCommand::TARE) {
+        if ($command->operation === FeedCommand::SETTINGS && $result['status'] === 'completed') {
+            $settings = $this->reportedSettings($data);
+            if ($settings === null || $data['settings_revision'] !== (int) $command->id
+                || ($result['reason'] ?? null) !== 'settings_saved' || $settings != $command->parameters['settings']) {
+                return 'invalid';
+            }
+
+            $result['settings'] = $settings;
+            $result['settings_revision'] = $data['settings_revision'];
+            $this->rememberSettings($coop, $data['settings_revision'], $settings, now()->getTimestamp());
+        }
+
+        if ($command->operation !== FeedCommand::FEED) {
             $command->update(['status' => $result['status'], 'result' => $result]);
 
             return 'acknowledged';
@@ -234,6 +260,71 @@ class FeedingMqtt
         }
 
         return 'acknowledged';
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, int>|null
+     */
+    private function reportedSettings(array $data): ?array
+    {
+        $revision = $data['settings_revision'] ?? null;
+        if (! is_int($revision) || $revision < 0 || ! is_array($data['settings'] ?? null)) {
+            return null;
+        }
+
+        $validator = FeederSettings::validator($data['settings']);
+
+        return $validator->fails() ? null : FeederSettings::integers($validator->validated());
+    }
+
+    /** @param array<string, int> $settings */
+    private function recordHeartbeatSettings(Coop $coop, int $revision, array $settings, int $reportedAt): bool
+    {
+        if ($revision < ($coop->device_settings['revision'] ?? 0)) {
+            return true;
+        }
+
+        $command = $revision === 0 ? null : FeedCommand::where('coop_id', $coop->node_id)
+            ->where('operation', FeedCommand::SETTINGS)->lockForUpdate()->find($revision);
+        if ($command !== null && $settings != ($command->parameters['settings'] ?? null)) {
+            return false;
+        }
+
+        $recorded = $this->rememberSettings($coop, $revision, $settings, $reportedAt);
+        if ($recorded && $command !== null && in_array($command->status, ['dispatching', 'sent', 'accepted', 'unconfirmed'], true)) {
+            $command->update([
+                'status' => 'completed',
+                'result' => [
+                    'command_id' => $command->id,
+                    'status' => 'completed',
+                    'reason' => 'settings_saved',
+                    'settings' => $settings,
+                    'settings_revision' => $revision,
+                    'confirmed_via' => 'heartbeat',
+                ],
+            ]);
+        }
+
+        return $recorded;
+    }
+
+    /** @param array<string, int> $settings */
+    private function rememberSettings(Coop $coop, int $revision, array $settings, int $reportedAt): bool
+    {
+        $previous = $coop->device_settings;
+        $previousRevision = $previous['revision'] ?? 0;
+        if ($revision < $previousRevision || ($revision > 0 && $revision === $previousRevision && $settings != $previous['values'])) {
+            return false;
+        }
+
+        $coop->forceFill(['device_settings' => [
+            'values' => $settings,
+            'revision' => $revision,
+            'reported_at' => max($reportedAt, $previous['reported_at'] ?? 0),
+        ]])->save();
+
+        return true;
     }
 
     private function audit(string $topic, string $payload, int $qos, string $status): void
