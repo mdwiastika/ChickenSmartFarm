@@ -7,6 +7,7 @@ use App\Services\FeederFirmware;
 use App\Services\FeedingMqtt;
 use App\Services\FeedingSchedule;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -15,7 +16,7 @@ beforeEach(function () {
     config(['iot.enabled' => true, 'iot.firmware_release' => 2, 'app.url' => 'https://farm.example.test']);
     $this->owner = User::factory()->create();
     $this->coop = Coop::factory()->for($this->owner)->create(['node_id' => 'esp32_001122334455']);
-    $this->image = "\xe9".str_repeat('image', 100);
+    $this->image = "\xe9".str_repeat("\x00", 31)."\x32\x54\xcd\xab".str_repeat('image', 100);
     Storage::fake('local')->put(FeederFirmware::path($this->coop->node_id, 2), $this->image);
 });
 
@@ -112,4 +113,68 @@ test('firmware success requires the device to report the requested version witho
     expect($command->fresh()->status)->toBe('completed');
     $this->assertDatabaseCount('feeding_logs', 0);
     $this->assertDatabaseCount('actuation_logs', 0);
+});
+
+test('the owner uploads a private firmware release without changing the environment or starting an update', function () {
+    config(['iot.firmware_release' => 0]);
+    $otherCoop = Coop::factory()->for($this->owner)->create(['node_id' => 'esp32_001122334456']);
+    $url = route('coops.firmware.upload', $this->coop);
+    $file = fn () => UploadedFile::fake()->createWithContent('firmware.bin', $this->image);
+
+    $this->actingAs(User::factory()->create())->post($url, ['version' => 3, 'firmware' => $file()])->assertNotFound();
+    $this->actingAs($this->owner)->post($url, ['version' => 3, 'firmware' => $file()])->assertSessionHasNoErrors();
+
+    $path = FeederFirmware::path($this->coop->node_id, 3);
+    Storage::disk('local')->assertExists($path);
+    Storage::disk('local')->assertMissing(FeederFirmware::path($otherCoop->node_id, 3));
+    expect(Storage::disk('local')->get($path))->toBe($this->image)
+        ->and($this->coop->fresh()->firmware_release_version)->toBe(3)
+        ->and(FeederFirmware::availableRelease($this->coop->fresh()))->toBe(3)
+        ->and(FeederFirmware::availableRelease($otherCoop))->toBeNull();
+    $this->assertDatabaseCount('feed_commands', 0);
+
+    receiveFirmwareMessage($this->coop, 'heartbeat', ['sampled_at' => now()->getTimestamp(), 'firmware_version' => 1]);
+    $this->post(route('coops.firmware', $this->coop), ['version' => 3])->assertSessionHasNoErrors();
+    $command = FeedCommand::sole();
+    expect($command->parameters['sha256'])->toBe(hash('sha256', $this->image));
+    $command->update(['status' => 'sent']);
+    $download = $this->get(FeederFirmware::downloadUrl($command))->assertOk();
+    expect($download->baseResponse->getFile()->getContent())->toBe($this->image);
+});
+
+test('firmware upload rejects invalid images and does not overwrite existing versions', function () {
+    config(['iot.firmware_release' => 0]);
+    $url = route('coops.firmware.upload', $this->coop);
+    $file = fn (string $contents, string $name = 'firmware.bin') => UploadedFile::fake()->createWithContent($name, $contents);
+    $this->actingAs($this->owner);
+
+    $this->post($url, ['version' => 3, 'firmware' => $file(str_repeat('invalid', 400))])->assertSessionHasErrors('firmware');
+    $this->post($url, ['version' => 3, 'firmware' => $file($this->image, 'firmware.txt')])->assertSessionHasErrors('firmware');
+    $this->post($url, ['version' => 3, 'firmware' => $file(str_pad($this->image, FeederFirmware::MAX_IMAGE_BYTES + 1024, 'x'))])->assertSessionHasErrors('firmware');
+    $this->post($url, ['version' => 3, 'firmware' => $file(substr_replace($this->image, "\x05\x00", 12, 2))])->assertSessionHasErrors('firmware');
+    expect($this->coop->fresh()->firmware_release_version)->toBeNull();
+
+    $this->post($url, ['version' => 3, 'firmware' => $file($this->image)])->assertSessionHasNoErrors();
+    $this->post($url, ['version' => 3, 'firmware' => $file($this->image)])->assertSessionHasNoErrors();
+    $this->post($url, ['version' => 3, 'firmware' => $file($this->image.'changed')])->assertSessionHasErrors('version');
+    $this->post($url, ['version' => 2, 'firmware' => $file($this->image)])->assertSessionHasErrors('version');
+    expect(Storage::disk('local')->get(FeederFirmware::path($this->coop->node_id, 3)))->toBe($this->image)
+        ->and($this->coop->fresh()->firmware_release_version)->toBe(3);
+});
+
+test('uploading a newer release preserves the firmware associated with an active OTA command', function () {
+    receiveFirmwareMessage($this->coop, 'heartbeat', ['sampled_at' => now()->getTimestamp(), 'firmware_version' => 1]);
+    $command = app(FeedingSchedule::class)->updateFirmware($this->coop, 2, CarbonImmutable::now('UTC'));
+    $command->update(['status' => 'sent']);
+    $newImage = $this->image.'next';
+
+    $this->actingAs($this->owner)->post(route('coops.firmware.upload', $this->coop), [
+        'version' => 3, 'firmware' => UploadedFile::fake()->createWithContent('firmware.bin', $newImage),
+    ])->assertSessionHasNoErrors();
+
+    expect(FeederFirmware::availableRelease($this->coop->fresh()))->toBe(3);
+    $this->post(route('coops.firmware', $this->coop), ['version' => 3])->assertSessionHasErrors('version');
+    $this->assertDatabaseCount('feed_commands', 1);
+    $download = $this->get(FeederFirmware::downloadUrl($command))->assertOk();
+    expect($download->baseResponse->getFile()->getContent())->toBe($this->image);
 });

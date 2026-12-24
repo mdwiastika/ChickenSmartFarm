@@ -67,7 +67,8 @@ class CoopController extends Controller
             'latest_settings_command' => $settingsCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
             'is_esp32' => FeedingSchedule::isDeviceId($coop->node_id),
             'firmware_version' => FeederFirmware::version($heartbeats->get($coop->node_id), $now),
-            'firmware_release' => FeederFirmware::availableRelease($coop->node_id),
+            'firmware_release' => FeederFirmware::availableRelease($coop),
+            'last_firmware_version' => $heartbeats->get($coop->node_id)?->component_health['firmware_version'] ?? null,
             'latest_firmware_command' => $firmwareCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
         ]);
 
@@ -121,6 +122,26 @@ class CoopController extends Controller
         }
 
         return back();
+    }
+
+    public function uploadFirmware(Request $request, Coop $coop): RedirectResponse
+    {
+        abort_unless($request->user()->coops()->whereKey($coop->node_id)->exists(), 404);
+        $validated = $request->validate([
+            'version' => ['required', 'integer', 'min:1', 'max:'.FeederFirmware::MAX_VERSION],
+            'firmware' => ['required', 'file', 'extensions:bin', 'max:'.(FeederFirmware::MAX_IMAGE_BYTES / 1024)],
+        ], [
+            'firmware.extensions' => 'Pilih file firmware.bin dari hasil build PlatformIO.',
+            'firmware.max' => 'Firmware melebihi kapasitas partisi OTA (1,25 MiB).',
+        ]);
+
+        try {
+            FeederFirmware::storeRelease($coop, (int) $validated['version'], $validated['firmware']);
+        } catch (InvalidArgumentException $error) {
+            throw ValidationException::withMessages(['firmware' => $error->getMessage()]);
+        }
+
+        return back()->with('success', 'Rilis firmware telah disimpan.');
     }
 
     public function downloadFirmware(Request $request, FeedCommand $command): BinaryFileResponse

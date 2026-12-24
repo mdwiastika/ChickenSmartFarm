@@ -211,7 +211,7 @@ class FeedingSchedule
     {
         return DB::transaction(function () use ($coop, $version, $now) {
             $coop = Coop::lockForUpdate()->findOrFail($coop->node_id);
-            if (FeederFirmware::availableRelease($coop->node_id) !== $version) {
+            if (FeederFirmware::availableRelease($coop) !== $version) {
                 throw new InvalidArgumentException('Rilis firmware ini belum tersedia untuk perangkat.');
             }
             $heartbeat = $coop->deviceStatusLogs()->latest('last_seen')->first();

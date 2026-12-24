@@ -17,11 +17,12 @@ import {
     index as coopIndex,
     store as coopStore,
     update as coopUpdate,
+    uploadFirmware as coopUploadFirmware,
 } from '@/actions/App/Http/Controllers/CoopController';
 import DebouncedSearch from '@/components/DebouncedSearch';
 import { DisclosureCard } from '@/components/disclosure-card';
 import Pagination from '@/components/Pagination';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface CoopInfo {
     node_id: string;
@@ -37,7 +38,9 @@ interface CoopInfo {
     latest_settings_command: CommandStatus | null;
     is_esp32: boolean;
     firmware_version: number | null;
+    last_firmware_version: number | null;
     firmware_release: number | null;
+    firmware_release_version: number | null;
     latest_firmware_command: CommandStatus | null;
     latest_command: {
         id: number;
@@ -170,20 +173,42 @@ function FirmwareStatus({ coop }: { coop: CoopInfo }) {
 
 function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void }) {
     const form = useForm({ version: coop.firmware_release ?? 0 });
+    const nextVersion = Math.min(2147483647, Math.max(1, coop.last_firmware_version ?? 0, coop.firmware_release ?? 0, coop.firmware_release_version ?? 0) + 1);
+    const uploadForm = useForm<{ version: string; firmware: File | null }>({ version: String(nextVersion), firmware: null });
+    const fileInput = useRef<HTMLInputElement>(null);
     const pending = pendingStatuses.includes(coop.latest_firmware_command?.display_status ?? '');
     const ready = !pending && coop.firmware_version !== null && form.data.version > coop.firmware_version;
+    const processing = form.processing || uploadForm.processing;
 
     function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        if (ready) {
+        if (ready && !processing) {
             form.post(coopFirmware.url(coop.node_id), { preserveScroll: true, onSuccess: onClose });
+        }
+    }
+
+    function upload(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (uploadForm.data.firmware && !processing) {
+            uploadForm.post(coopUploadFirmware.url(coop.node_id), {
+                preserveScroll: true,
+                forceFormData: true,
+                onSuccess: () => {
+                    uploadForm.reset('firmware');
+
+                    if (fileInput.current) {
+                        fileInput.current.value = '';
+                    }
+                },
+            });
         }
     }
 
     return (
         <Dialog open onOpenChange={(open) => {
-            if (!open && !form.processing) {
+            if (!open && !processing) {
                 onClose();
             }
         }}>
@@ -192,16 +217,64 @@ function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void
                     <DialogTitle>Update firmware {coop.coop_name}</DialogTitle>
                     <DialogDescription>ESP32 akan restart setelah memasang firmware. Pastikan daya dan Wi-Fi tetap tersambung.</DialogDescription>
                 </DialogHeader>
-                <form className="grid gap-4" onSubmit={submit}>
-                    <div className="space-y-1 text-sm">
-                        <FirmwareStatus coop={coop} />
-                        {coop.firmware_version === null && <p>Tunggu ESP32 online dengan firmware yang mendukung OTA.</p>}
-                        <p>{coop.firmware_release === null ? 'Belum ada rilis yang tersedia untuk perangkat ini.' : `Rilis di server v${coop.firmware_release}`}</p>
-                        {form.errors.version && <p role="alert" className="text-destructive">{form.errors.version}</p>}
+                <div className="space-y-1 text-sm">
+                    <FirmwareStatus coop={coop} />
+                    {coop.firmware_version === null && <p>Tunggu ESP32 online dengan firmware yang mendukung OTA.</p>}
+                    {coop.firmware_release !== null ? (
+                        <p className="font-medium">Rilis di server v{coop.firmware_release}</p>
+                    ) : (
+                        <p>{coop.firmware_release_version === null ? 'Belum ada rilis yang tersedia untuk perangkat ini.' : `Rilis v${coop.firmware_release_version} terdaftar. Periksa ketersediaan file dan konfigurasi IoT.`}</p>
+                    )}
+                </div>
+
+                <form className="grid min-w-0 gap-3 rounded-lg border p-3" onSubmit={upload}>
+                    <p className="text-sm font-medium">Upload rilis baru</p>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="firmware-upload-version">Versi firmware</Label>
+                        <Input
+                            id="firmware-upload-version"
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={2147483647}
+                            step={1}
+                            required
+                            value={uploadForm.data.version}
+                            disabled={processing}
+                            aria-invalid={Boolean(uploadForm.errors.version)}
+                            onChange={(event) => uploadForm.setData('version', event.target.value)}
+                        />
+                        <p className="text-xs text-muted-foreground">Samakan dengan FIRMWARE_VERSION saat build di PlatformIO.</p>
+                        {uploadForm.errors.version && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.version}</p>}
                     </div>
+                    <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="firmware-file">File firmware.bin</Label>
+                        <Input
+                            ref={fileInput}
+                            id="firmware-file"
+                            type="file"
+                            accept=".bin"
+                            required
+                            disabled={processing}
+                            aria-invalid={Boolean(uploadForm.errors.firmware)}
+                            onChange={(event) => uploadForm.setData('firmware', event.target.files?.[0] ?? null)}
+                        />
+                        <p className="text-xs text-muted-foreground">Maksimal 1,25 MiB. Rilis ini hanya untuk Node ID {coop.node_id}.</p>
+                        {uploadForm.errors.firmware && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.firmware}</p>}
+                    </div>
+                    {uploadForm.progress && (
+                        <progress aria-label="Progres upload firmware" className="h-2 w-full" max={100} value={uploadForm.progress.percentage ?? 0} />
+                    )}
+                    <Button type="submit" variant="outline" disabled={!uploadForm.data.firmware || processing}>
+                        {uploadForm.processing ? 'Mengunggah…' : 'Upload firmware'}
+                    </Button>
+                </form>
+
+                <form className="grid gap-3" onSubmit={submit}>
+                    {form.errors.version && <p role="alert" className="text-sm text-destructive">{form.errors.version}</p>}
                     <DialogFooter>
-                        <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Tutup</Button>
-                        <Button type="submit" disabled={!ready || form.processing}>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={processing}>Tutup</Button>
+                        <Button type="submit" disabled={!ready || processing}>
                             {form.processing ? 'Mengirim…' : 'Pasang firmware'}
                         </Button>
                     </DialogFooter>
@@ -620,7 +693,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
             {firmwareCoop && (
                 <FirmwareDialog
-                    key={`${firmwareCoop.node_id}-${firmwareCoop.firmware_release}`}
+                    key={`${firmwareCoop.node_id}-${firmwareCoop.firmware_release}-${firmwareCoop.firmware_release_version}`}
                     coop={firmwareCoop}
                     onClose={() => setFirmwareNodeId(null)}
                 />

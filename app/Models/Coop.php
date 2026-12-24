@@ -43,6 +43,7 @@ class Coop extends Model
             'start_date' => 'date',
             'population' => 'integer',
             'device_settings' => 'array',
+            'firmware_release_version' => 'integer',
         ];
     }
 

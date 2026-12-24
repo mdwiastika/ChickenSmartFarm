@@ -19,6 +19,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('coops/{coop}/tare', [CoopController::class, 'tare'])->name('coops.tare');
     Route::post('coops/{coop}/device-settings', [CoopController::class, 'deviceSettings'])->name('coops.device-settings');
     Route::post('coops/{coop}/firmware', [CoopController::class, 'firmware'])->name('coops.firmware');
+    Route::post('coops/{coop}/firmware/upload', [CoopController::class, 'uploadFirmware'])->name('coops.firmware.upload');
     Route::resource('fuzzy-rules', FuzzyRuleController::class)->except(['create', 'show', 'edit']);
     Route::get('reports/fcr', [FcrReportController::class, 'index'])->name('reports.fcr');
 });
