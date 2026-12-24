@@ -11,4 +11,5 @@ return [
     'max_feed_grams' => 10000,
     'sensor_max_age' => 60,
     'command_timeout' => 90,
+    'firmware_release' => (int) env('IOT_OTA_RELEASE', 0),
 ];

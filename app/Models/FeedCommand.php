@@ -14,7 +14,11 @@ class FeedCommand extends Model
 
     public const SETTINGS = 'settings';
 
+    public const FIRMWARE = 'firmware';
+
     public const FEED_RESULT_GRACE_SECONDS = 65;
+
+    public const FIRMWARE_RESULT_GRACE_SECONDS = 180;
 
     public const ACTIVE_STATUSES = ['queued', 'dispatching', 'sent', 'accepted'];
 
@@ -34,9 +38,14 @@ class FeedCommand extends Model
 
     public function getDisplayStatusAttribute(): string
     {
-        if (in_array($this->operation, [self::TARE, self::SETTINGS], true)
+        $grace = match ($this->operation) {
+            self::TARE, self::SETTINGS => 3,
+            self::FIRMWARE => self::FIRMWARE_RESULT_GRACE_SECONDS,
+            default => null,
+        };
+        if ($grace !== null
             && in_array($this->status, self::ACTIVE_STATUSES, true)
-            && $this->expires_at->addSeconds(3)->isPast()) {
+            && $this->expires_at->addSeconds($grace)->isPast()) {
             return 'unconfirmed';
         }
 

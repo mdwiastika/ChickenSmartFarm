@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Coop;
+use App\Models\DeviceStatusLog;
 use App\Models\FeedCommand;
+use App\Services\FeederFirmware;
 use App\Services\FeederSettings;
 use App\Services\FeedingSchedule;
 use Carbon\CarbonImmutable;
@@ -11,8 +13,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class CoopController extends Controller
 {
@@ -39,11 +43,16 @@ class CoopController extends Controller
             ->where('feeding_date', now(config('iot.timezone'))->toDateString())
             ->get()->keyBy('coop_id');
         $commands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
-            ->where('operation', '!=', FeedCommand::SETTINGS)->groupBy('coop_id'))
+            ->whereIn('operation', [FeedCommand::FEED, FeedCommand::TARE])->groupBy('coop_id'))
             ->get()->keyBy('coop_id');
         $settingsCommands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
             ->where('operation', FeedCommand::SETTINGS)->groupBy('coop_id'))
             ->get()->keyBy('coop_id');
+        $firmwareCommands = FeedCommand::whereIn('id', FeedCommand::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
+            ->where('operation', FeedCommand::FIRMWARE)->groupBy('coop_id'))
+            ->get()->keyBy('coop_id');
+        $heartbeats = DeviceStatusLog::whereIn('id', DeviceStatusLog::selectRaw('max(id)')->whereIn('coop_id', $coopIds)
+            ->groupBy('coop_id'))->get()->keyBy('coop_id');
         $now = CarbonImmutable::now('UTC');
 
         $coops->through(fn (Coop $coop) => [
@@ -56,6 +65,10 @@ class CoopController extends Controller
             'device_settings' => $coop->device_settings['values'] ?? null,
             'device_settings_online' => FeederSettings::recentlyReported($coop, $now),
             'latest_settings_command' => $settingsCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
+            'is_esp32' => FeedingSchedule::isDeviceId($coop->node_id),
+            'firmware_version' => FeederFirmware::version($heartbeats->get($coop->node_id), $now),
+            'firmware_release' => FeederFirmware::availableRelease($coop->node_id),
+            'latest_firmware_command' => $firmwareCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
         ]);
 
         return inertia('coops/index', [
@@ -94,6 +107,39 @@ class CoopController extends Controller
         }
 
         return back();
+    }
+
+    public function firmware(Request $request, Coop $coop, FeedingSchedule $feeding): RedirectResponse
+    {
+        abort_unless($request->user()->coops()->whereKey($coop->node_id)->exists(), 404);
+        $validated = $request->validate(['version' => ['required', 'integer', 'min:1', 'max:'.FeederFirmware::MAX_VERSION]]);
+
+        try {
+            $feeding->updateFirmware($coop, (int) $validated['version'], CarbonImmutable::now('UTC'));
+        } catch (InvalidArgumentException $error) {
+            throw ValidationException::withMessages(['version' => $error->getMessage()]);
+        }
+
+        return back();
+    }
+
+    public function downloadFirmware(Request $request, FeedCommand $command): BinaryFileResponse
+    {
+        abort_unless($request->secure(), 403);
+        abort_unless(config('iot.enabled') && $command->operation === FeedCommand::FIRMWARE
+            && in_array($command->status, ['dispatching', 'sent', 'accepted'], true)
+            && FeedingSchedule::isDeviceId($command->coop_id), 404);
+
+        $version = $command->parameters['version'];
+        $disk = Storage::disk('local');
+        $path = FeederFirmware::path($command->coop_id, $version);
+        abort_unless($disk->fileExists($path), 404);
+
+        return response()->file($disk->path($path), [
+            'Content-Type' => 'application/octet-stream',
+            'Cache-Control' => 'private, no-store',
+            'Referrer-Policy' => 'no-referrer',
+        ]);
     }
 
     /**

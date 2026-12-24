@@ -166,6 +166,41 @@ class FeedingSchedule
         return preg_match('/^esp32_[0-9a-f]{12}$/D', $deviceId) === 1;
     }
 
+    public function updateFirmware(Coop $coop, int $version, CarbonImmutable $now): FeedCommand
+    {
+        return DB::transaction(function () use ($coop, $version, $now) {
+            $coop = Coop::lockForUpdate()->findOrFail($coop->node_id);
+            if (FeederFirmware::availableRelease($coop->node_id) !== $version) {
+                throw new InvalidArgumentException('Rilis firmware ini belum tersedia untuk perangkat.');
+            }
+            $heartbeat = $coop->deviceStatusLogs()->latest('last_seen')->first();
+            $current = FeederFirmware::version($heartbeat, $now);
+            if ($current === null || $version <= $current) {
+                throw new InvalidArgumentException('ESP32 harus online, mendukung OTA, dan menjalankan versi yang lebih lama.');
+            }
+            if ($this->isBusy($coop, $now)) {
+                throw new InvalidArgumentException('Tunggu perintah aktif selesai sebelum memperbarui firmware.');
+            }
+
+            $local = $now->setTimezone(config('iot.timezone'));
+            $nearbyTimes = array_map(fn (int $minutes) => $local->addMinutes($minutes)->format('H:i'), range(-1, 4));
+            $scheduled = DB::table('coop_feeding_schedules')->where('coop_id', $coop->node_id)->pluck('feed_time')
+                ->contains(fn (string $time) => in_array(substr($time, 0, 5), $nearbyTimes, true));
+            if ($scheduled) {
+                throw new InvalidArgumentException('Tunggu sampai sesi pakan di sekitar waktu ini selesai.');
+            }
+
+            return FeedCommand::create([
+                'coop_id' => $coop->node_id,
+                'operation' => FeedCommand::FIRMWARE,
+                'expires_at' => $now->addSeconds(30),
+                'target_grams' => 0,
+                'status' => 'queued',
+                'parameters' => FeederFirmware::image($coop->node_id, $version),
+            ]);
+        });
+    }
+
     private function isBusy(Coop $coop, CarbonImmutable $now): bool
     {
         return FeedCommand::where('coop_id', $coop->node_id)
@@ -175,6 +210,9 @@ class FeedingSchedule
                     ->orWhere(function ($query) use ($now) {
                         $query->where('operation', FeedCommand::FEED)
                             ->where('expires_at', '>=', $now->subSeconds(FeedCommand::FEED_RESULT_GRACE_SECONDS));
+                    })->orWhere(function ($query) use ($now) {
+                        $query->where('operation', FeedCommand::FIRMWARE)
+                            ->where('expires_at', '>=', $now->subSeconds(FeedCommand::FIRMWARE_RESULT_GRACE_SECONDS));
                     });
             })
             ->exists();

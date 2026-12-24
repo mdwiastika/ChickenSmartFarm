@@ -13,6 +13,7 @@ import { Head, router, useForm, usePoll } from '@inertiajs/react';
 import { Edit, Plus, Settings2, Trash2 } from 'lucide-react';
 import {
     destroy as coopDestroy,
+    firmware as coopFirmware,
     index as coopIndex,
     store as coopStore,
     update as coopUpdate,
@@ -34,6 +35,10 @@ interface CoopInfo {
     device_settings: DeviceSettings | null;
     device_settings_online: boolean;
     latest_settings_command: CommandStatus | null;
+    is_esp32: boolean;
+    firmware_version: number | null;
+    firmware_release: number | null;
+    latest_firmware_command: CommandStatus | null;
     latest_command: {
         id: number;
         operation: 'feed' | 'tare';
@@ -137,6 +142,72 @@ function DeviceSettingsStatus({ command }: { command: CommandStatus | null }) {
             {`Setelan #${command.id} · ${status}`}
             {command.display_status !== 'completed' && reason && ` · ${commandReason[reason] ?? reason}`}
         </p>
+    );
+}
+
+function FirmwareStatus({ coop }: { coop: CoopInfo }) {
+    const command = coop.latest_firmware_command;
+
+    if (!command && coop.firmware_version === null) {
+        return null;
+    }
+
+    return (
+        <p role="status" className="text-xs wrap-anywhere text-muted-foreground">
+            {coop.firmware_version !== null && `Firmware v${coop.firmware_version}`}
+            {command && (
+                <>
+                    {coop.firmware_version !== null && ' · '}
+                    {`Update #${command.id} · ${commandStatus[command.display_status] ?? command.display_status}`}
+                    {command.display_status !== 'completed' && command.result?.reason && (
+                        <> · {commandReason[command.result.reason] ?? command.result.reason}</>
+                    )}
+                </>
+            )}
+        </p>
+    );
+}
+
+function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void }) {
+    const form = useForm({ version: coop.firmware_release ?? 0 });
+    const pending = pendingStatuses.includes(coop.latest_firmware_command?.display_status ?? '');
+    const ready = !pending && coop.firmware_version !== null && form.data.version > coop.firmware_version;
+
+    function submit(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+
+        if (ready) {
+            form.post(coopFirmware.url(coop.node_id), { preserveScroll: true, onSuccess: onClose });
+        }
+    }
+
+    return (
+        <Dialog open onOpenChange={(open) => {
+            if (!open && !form.processing) {
+                onClose();
+            }
+        }}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Update firmware {coop.coop_name}</DialogTitle>
+                    <DialogDescription>ESP32 akan restart setelah memasang firmware. Pastikan daya dan Wi-Fi tetap tersambung.</DialogDescription>
+                </DialogHeader>
+                <form className="grid gap-4" onSubmit={submit}>
+                    <div className="space-y-1 text-sm">
+                        <FirmwareStatus coop={coop} />
+                        {coop.firmware_version === null && <p>Tunggu ESP32 online dengan firmware yang mendukung OTA.</p>}
+                        <p>{coop.firmware_release === null ? 'Belum ada rilis yang tersedia untuk perangkat ini.' : `Rilis di server v${coop.firmware_release}`}</p>
+                        {form.errors.version && <p role="alert" className="text-destructive">{form.errors.version}</p>}
+                    </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Tutup</Button>
+                        <Button type="submit" disabled={!ready || form.processing}>
+                            {form.processing ? 'Mengirim…' : 'Pasang firmware'}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -244,8 +315,10 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
     const [editCoop, setEditCoop] = useState<CoopInfo | null>(null);
     const [tareCoop, setTareCoop] = useState<CoopInfo | null>(null);
     const [settingsNodeId, setSettingsNodeId] = useState<string | null>(null);
+    const [firmwareNodeId, setFirmwareNodeId] = useState<string | null>(null);
     const tareForm = useForm({ hopper_empty: false });
     const settingsCoop = coops.data.find(({ node_id }) => node_id === settingsNodeId);
+    const firmwareCoop = coops.data.find(({ node_id }) => node_id === firmwareNodeId);
 
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         node_id: '',
@@ -256,19 +329,20 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
     });
 
     usePoll(30_000, { only: ['coops'] });
-    const maintenancePending = coops.data.some(({ latest_command, latest_settings_command }) =>
+    const maintenancePending = coops.data.some(({ latest_command, latest_settings_command, latest_firmware_command }) =>
         (latest_command?.operation === 'tare' && pendingStatuses.includes(latest_command.display_status))
-        || pendingStatuses.includes(latest_settings_command?.display_status ?? ''),
+        || pendingStatuses.includes(latest_settings_command?.display_status ?? '')
+        || pendingStatuses.includes(latest_firmware_command?.display_status ?? ''),
     );
     useEffect(() => {
-        if (!maintenancePending && settingsNodeId === null) {
+        if (!maintenancePending && settingsNodeId === null && firmwareNodeId === null) {
             return;
         }
 
         const poll = router.poll(2500, { only: ['coops'] });
 
         return () => poll.destroy();
-    }, [maintenancePending, settingsNodeId]);
+    }, [maintenancePending, settingsNodeId, firmwareNodeId]);
 
     function submitTare(event: React.FormEvent) {
         event.preventDefault();
@@ -359,6 +433,11 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                     Kalibrasi nol
                 </Button>
             )}
+            {coop.is_esp32 && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setFirmwareNodeId(coop.node_id)}>
+                    Update firmware
+                </Button>
+            )}
             <Button
                 type="button"
                 variant="ghost"
@@ -447,6 +526,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                         <dd className="space-y-1">
                                             <CoopFeedingDetails coop={coop} />
                                             <DeviceSettingsStatus command={coop.latest_settings_command} />
+                                            <FirmwareStatus coop={coop} />
                                         </dd>
                                     </div>
                                 </dl>
@@ -505,6 +585,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                                             <td className="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
                                                 <CoopFeedingDetails coop={coop} />
                                                 <DeviceSettingsStatus command={coop.latest_settings_command} />
+                                                <FirmwareStatus coop={coop} />
                                             </td>
                                             <td className="px-6 py-4 text-sm text-right">
                                                 {renderActions(coop)}
@@ -536,6 +617,14 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                     />
                 </div>
             </div>
+
+            {firmwareCoop && (
+                <FirmwareDialog
+                    key={`${firmwareCoop.node_id}-${firmwareCoop.firmware_release}`}
+                    coop={firmwareCoop}
+                    onClose={() => setFirmwareNodeId(null)}
+                />
+            )}
 
             {settingsCoop && (
                 <DeviceSettingsDialog
@@ -760,6 +849,17 @@ const commandReason: Record<string, string> = {
     final_weight_unstable: 'Berat akhir tidak stabil',
     open_timeout: 'Waktu buka katup habis',
     outside_tolerance: 'Berat yang keluar di luar toleransi target',
+    ota_unavailable: 'Fitur OTA perangkat belum siap',
+    ota_version_invalid: 'Versi firmware harus lebih baru',
+    ota_invalid_release: 'Informasi rilis tidak valid',
+    ota_download_error: 'Gagal mengunduh firmware lewat HTTPS',
+    ota_download_timeout: 'Unduhan firmware melewati batas waktu',
+    ota_flash_error: 'Gagal menulis atau memilih partisi firmware',
+    ota_hash_error: 'Gagal menghitung checksum firmware',
+    ota_hash_mismatch: 'Checksum firmware tidak cocok',
+    ota_invalid_image: 'File tidak dapat dijalankan sebagai firmware ESP32',
+    ota_boot_version_mismatch: 'Rilis gagal dikonfirmasi setelah restart atau perangkat kembali ke versi sebelumnya',
+    ota_boot_unconfirmed: 'Firmware baru gagal terhubung kembali ke MQTT',
 };
 
 CoopsIndex.layout = {

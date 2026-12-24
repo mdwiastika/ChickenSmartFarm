@@ -8,6 +8,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Process\Process;
 
 Artisan::command('inspire', function () {
@@ -33,7 +34,7 @@ Artisan::command('iot:listen', function (FeedingMqtt $mqtt) {
             }
 
             if ($stream === Process::ERR) {
-                $this->output->write($chunk, false, Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
+                $this->output->write($chunk, false, OutputInterface::OUTPUT_RAW);
 
                 continue;
             }
@@ -63,6 +64,8 @@ Artisan::command('iot:tick', function (FeedingSchedule $feeding, FeedingMqtt $mq
     $now = CarbonImmutable::now('UTC');
     FeedCommand::whereIn('status', FeedCommand::ACTIVE_STATUSES)
         ->where('expires_at', '<', $now->subSeconds(FeedCommand::FEED_RESULT_GRACE_SECONDS))
+        ->where(fn ($query) => $query->where('operation', '!=', FeedCommand::FIRMWARE)
+            ->orWhere('expires_at', '<', $now->subSeconds(FeedCommand::FIRMWARE_RESULT_GRACE_SECONDS)))
         ->update(['status' => 'unconfirmed']);
     $feeding->prepare($now);
 

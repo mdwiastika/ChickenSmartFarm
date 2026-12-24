@@ -37,24 +37,30 @@ class FeedingMqtt
         }
 
         $topic = self::TOPIC.$command->coop_id.'/command';
-        $payload = json_encode([
+        $commandData = [
             'device_id' => $command->coop_id,
             'command_id' => $command->id,
             'expires_at' => $command->expires_at->getTimestamp(),
             ...match ($command->operation) {
                 FeedCommand::TARE => ['operation' => FeedCommand::TARE],
                 FeedCommand::SETTINGS => ['operation' => FeedCommand::SETTINGS, ...$command->parameters],
+                FeedCommand::FIRMWARE => ['operation' => FeedCommand::FIRMWARE, ...$command->parameters],
                 default => ['target_gram' => $command->target_grams],
             },
-        ], JSON_THROW_ON_ERROR);
+        ];
+        $auditPayload = json_encode($commandData, JSON_THROW_ON_ERROR);
+        if ($command->operation === FeedCommand::FIRMWARE) {
+            $commandData['url'] = FeederFirmware::downloadUrl($command);
+        }
+        $payload = json_encode($commandData, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $process = new Process([
             ...$this->client('mosquitto_pub'), '-q', '1', '-t', $topic, '-s',
         ], input: $payload, timeout: 5);
         $process->mustRun();
 
-        DB::transaction(function () use ($command, $topic, $payload) {
+        DB::transaction(function () use ($command, $topic, $auditPayload) {
             FeedCommand::whereKey($command->id)->whereIn('status', ['queued', 'dispatching'])->update(['status' => 'sent']);
-            $this->audit($topic, $payload, 1, 'sent');
+            $this->audit($topic, $auditPayload, 1, 'sent');
         });
 
         return true;
@@ -62,7 +68,12 @@ class FeedingMqtt
 
     public function dispatchDeviceCommands(): void
     {
-        FeedCommand::whereIn('operation', [FeedCommand::TARE, FeedCommand::SETTINGS])
+        $operations = [FeedCommand::TARE, FeedCommand::SETTINGS];
+        if (config('iot.enabled')) {
+            $operations[] = FeedCommand::FIRMWARE;
+        }
+
+        FeedCommand::whereIn('operation', $operations)
             ->where('status', 'queued')->where('expires_at', '>', now())->orderBy('id')->limit(5)
             ->get()->each(function (FeedCommand $command) {
                 $claimed = FeedCommand::whereKey($command->id)
@@ -150,6 +161,7 @@ class FeedingMqtt
     {
         $validator = Validator::make($data, [
             'sampled_at' => ['required', 'integer', 'min:1700000000', 'max:'.(now()->getTimestamp() + 10)],
+            'firmware_version' => ['sometimes', 'integer', 'min:1', 'max:'.FeederFirmware::MAX_VERSION],
             'health' => ['sometimes', 'required', 'array:sht31,load_cell,servo_pwm', 'required_array_keys:sht31,load_cell,servo_pwm'],
             'health.sht31' => ['required_with:health', 'string', 'in:ok,unavailable'],
             'health.load_cell' => ['required_with:health', 'string', 'in:ok,unstable,uncalibrated,calibrating,unavailable'],
@@ -173,13 +185,17 @@ class FeedingMqtt
         if ($settings !== null && ! $this->recordHeartbeatSettings($coop, $data['settings_revision'], $settings, $seenAt->getTimestamp())) {
             return 'invalid';
         }
+        $health = $heartbeat['health'] ?? [];
+        if (isset($heartbeat['firmware_version'])) {
+            $health['firmware_version'] = (int) $heartbeat['firmware_version'];
+        }
         DeviceStatusLog::create([
             'coop_id' => $coop->node_id,
             'node_id' => $coop->node_id,
             'connection_status' => 'online',
             'power_status' => 'on',
             'last_seen' => $seenAt,
-            'component_health' => $heartbeat['health'] ?? null,
+            'component_health' => $health ?: null,
         ]);
 
         return 'received';
@@ -207,6 +223,7 @@ class FeedingMqtt
             'end_grams' => $weightRules,
             'actuated_at_ms' => ['nullable', 'integer', 'min:1700000000000', 'max:'.((int) now()->valueOf() + 10000)],
             'reason' => ['nullable', 'string', 'max:80'],
+            'firmware_version' => ['sometimes', 'integer', 'min:1', 'max:'.FeederFirmware::MAX_VERSION],
         ]);
         if ($validator->fails()) {
             return 'invalid';
@@ -227,6 +244,12 @@ class FeedingMqtt
             $result['settings'] = $settings;
             $result['settings_revision'] = $data['settings_revision'];
             $this->rememberSettings($coop, $data['settings_revision'], $settings, now()->getTimestamp());
+        }
+
+        if ($command->operation === FeedCommand::FIRMWARE && $result['status'] === 'completed'
+            && (($result['firmware_version'] ?? null) !== $command->parameters['version']
+                || ($result['reason'] ?? null) !== 'firmware_installed')) {
+            return 'invalid';
         }
 
         if ($command->operation !== FeedCommand::FEED) {
