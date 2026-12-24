@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
+    DialogBody,
     DialogContent,
     DialogDescription,
     DialogFooter,
@@ -22,7 +23,7 @@ import {
 import DebouncedSearch from '@/components/DebouncedSearch';
 import { DisclosureCard } from '@/components/disclosure-card';
 import Pagination from '@/components/Pagination';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 interface CoopInfo {
     node_id: string;
@@ -172,6 +173,7 @@ function FirmwareStatus({ coop }: { coop: CoopInfo }) {
 }
 
 function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void }) {
+    const uploadFormId = useId();
     const form = useForm({ version: coop.firmware_release ?? 0 });
     const nextVersion = Math.min(2147483647, Math.max(1, coop.last_firmware_version ?? 0, coop.firmware_release ?? 0, coop.firmware_release_version ?? 0) + 1);
     const uploadForm = useForm<{ version: string; firmware: File | null }>({ version: String(nextVersion), firmware: null });
@@ -180,9 +182,7 @@ function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void
     const ready = !pending && coop.firmware_version !== null && form.data.version > coop.firmware_version;
     const processing = form.processing || uploadForm.processing;
 
-    function submit(event: React.FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
+    function install() {
         if (ready && !processing) {
             form.post(coopFirmware.url(coop.node_id), { preserveScroll: true, onSuccess: onClose });
         }
@@ -217,68 +217,67 @@ function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void
                     <DialogTitle>Update firmware {coop.coop_name}</DialogTitle>
                     <DialogDescription>ESP32 akan restart setelah memasang firmware. Pastikan daya dan Wi-Fi tetap tersambung.</DialogDescription>
                 </DialogHeader>
-                <div className="space-y-1 text-sm">
-                    <FirmwareStatus coop={coop} />
-                    {coop.firmware_version === null && <p>Tunggu ESP32 online dengan firmware yang mendukung OTA.</p>}
-                    {coop.firmware_release !== null ? (
-                        <p className="font-medium">Rilis di server v{coop.firmware_release}</p>
-                    ) : (
-                        <p>{coop.firmware_release_version === null ? 'Belum ada rilis yang tersedia untuk perangkat ini.' : `Rilis v${coop.firmware_release_version} terdaftar. Periksa ketersediaan file dan konfigurasi IoT.`}</p>
-                    )}
-                </div>
+                <DialogBody className="space-y-4">
+                    <div className="space-y-1 text-sm">
+                        <FirmwareStatus coop={coop} />
+                        {coop.firmware_version === null && <p>Tunggu ESP32 online dengan firmware yang mendukung OTA.</p>}
+                        {coop.firmware_release !== null ? (
+                            <p className="font-medium">Rilis di server v{coop.firmware_release}</p>
+                        ) : (
+                            <p>{coop.firmware_release_version === null ? 'Belum ada rilis yang tersedia untuk perangkat ini.' : `Rilis v${coop.firmware_release_version} terdaftar. Periksa ketersediaan file dan konfigurasi IoT.`}</p>
+                        )}
+                    </div>
 
-                <form className="grid min-w-0 gap-3 rounded-lg border p-3" onSubmit={upload}>
-                    <p className="text-sm font-medium">Upload rilis baru</p>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="firmware-upload-version">Versi firmware</Label>
-                        <Input
-                            id="firmware-upload-version"
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={2147483647}
-                            step={1}
-                            required
-                            value={uploadForm.data.version}
-                            disabled={processing}
-                            aria-invalid={Boolean(uploadForm.errors.version)}
-                            onChange={(event) => uploadForm.setData('version', event.target.value)}
-                        />
-                        <p className="text-xs text-muted-foreground">Samakan dengan FIRMWARE_VERSION saat build di PlatformIO.</p>
-                        {uploadForm.errors.version && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.version}</p>}
-                    </div>
-                    <div className="min-w-0 space-y-1.5">
-                        <Label htmlFor="firmware-file">File firmware.bin</Label>
-                        <Input
-                            ref={fileInput}
-                            id="firmware-file"
-                            type="file"
-                            accept=".bin"
-                            required
-                            disabled={processing}
-                            aria-invalid={Boolean(uploadForm.errors.firmware)}
-                            onChange={(event) => uploadForm.setData('firmware', event.target.files?.[0] ?? null)}
-                        />
-                        <p className="text-xs text-muted-foreground">Maksimal 1,25 MiB. Rilis ini hanya untuk Node ID {coop.node_id}.</p>
-                        {uploadForm.errors.firmware && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.firmware}</p>}
-                    </div>
-                    {uploadForm.progress && (
-                        <progress aria-label="Progres upload firmware" className="h-2 w-full" max={100} value={uploadForm.progress.percentage ?? 0} />
-                    )}
-                    <Button type="submit" variant="outline" disabled={!uploadForm.data.firmware || processing}>
+                    <form id={uploadFormId} className="grid min-w-0 gap-3 rounded-lg border p-3" onSubmit={upload}>
+                        <p className="text-sm font-medium">Upload rilis baru</p>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="firmware-upload-version">Versi firmware</Label>
+                            <Input
+                                id="firmware-upload-version"
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={2147483647}
+                                step={1}
+                                required
+                                value={uploadForm.data.version}
+                                disabled={processing}
+                                aria-invalid={Boolean(uploadForm.errors.version)}
+                                onChange={(event) => uploadForm.setData('version', event.target.value)}
+                            />
+                            <p className="text-xs text-muted-foreground">Samakan dengan FIRMWARE_VERSION saat build di PlatformIO.</p>
+                            {uploadForm.errors.version && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.version}</p>}
+                        </div>
+                        <div className="min-w-0 space-y-1.5">
+                            <Label htmlFor="firmware-file">File firmware.bin</Label>
+                            <Input
+                                ref={fileInput}
+                                id="firmware-file"
+                                type="file"
+                                accept=".bin"
+                                required
+                                disabled={processing}
+                                aria-invalid={Boolean(uploadForm.errors.firmware)}
+                                onChange={(event) => uploadForm.setData('firmware', event.target.files?.[0] ?? null)}
+                            />
+                            <p className="text-xs text-muted-foreground">Maksimal 1,25 MiB. Rilis ini hanya untuk Node ID {coop.node_id}.</p>
+                            {uploadForm.errors.firmware && <p role="alert" className="text-xs text-destructive">{uploadForm.errors.firmware}</p>}
+                        </div>
+                        {uploadForm.progress && (
+                            <progress aria-label="Progres upload firmware" className="h-2 w-full" max={100} value={uploadForm.progress.percentage ?? 0} />
+                        )}
+                    </form>
+                    {form.errors.version && <p role="alert" className="text-sm text-destructive">{form.errors.version}</p>}
+                </DialogBody>
+                <DialogFooter>
+                    <Button className="hidden sm:inline-flex" type="button" variant="outline" onClick={onClose} disabled={processing}>Tutup</Button>
+                    <Button type="submit" form={uploadFormId} variant="outline" disabled={!uploadForm.data.firmware || processing}>
                         {uploadForm.processing ? 'Mengunggah…' : 'Upload firmware'}
                     </Button>
-                </form>
-
-                <form className="grid gap-3" onSubmit={submit}>
-                    {form.errors.version && <p role="alert" className="text-sm text-destructive">{form.errors.version}</p>}
-                    <DialogFooter>
-                        <Button type="button" variant="outline" onClick={onClose} disabled={processing}>Tutup</Button>
-                        <Button type="submit" disabled={!ready || processing}>
-                            {form.processing ? 'Mengirim…' : 'Pasang firmware'}
-                        </Button>
-                    </DialogFooter>
-                </form>
+                    <Button type="button" onClick={install} disabled={!ready || processing}>
+                        {form.processing ? 'Mengirim…' : 'Pasang firmware'}
+                    </Button>
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     );
@@ -325,55 +324,61 @@ function DeviceSettingsDialog({ coop, onClose }: { coop: CoopInfo; onClose: () =
                         Sudut buka dipakai pada sesi berikutnya. Kompensasi memulai penutupan sebelum target tercapai.
                     </DialogDescription>
                 </DialogHeader>
-                {!available && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                        {active ? 'Tunggu ESP32 kembali online untuk mengirim setelan.' : 'Tunggu ESP32 melaporkan setelannya setelah firmware terbaru dipasang.'}
-                    </p>
-                )}
-                <DeviceSettingsStatus command={coop.latest_settings_command} />
-                {active && (
-                    <form className="grid gap-4" onSubmit={submit}>
-                        <fieldset disabled={!available || pending || form.processing} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-                            {deviceFields.map(({ key, label, min, max }) => (
-                                <div key={key} className="space-y-1.5">
-                                    <Label htmlFor={key}>{label}</Label>
-                                    <Input
-                                        id={key}
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={min}
-                                        max={max}
-                                        step="1"
-                                        required
-                                        value={form.data[key]}
-                                        aria-invalid={Boolean(form.errors[key])}
-                                        onChange={(event) => form.setData(key, event.target.value)}
-                                    />
-                                    {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
-                                </div>
-                            ))}
-                        </fieldset>
-                        {closedAngleChanged && (
-                            <Label className="items-start">
-                                <input
-                                    type="checkbox"
-                                    checked={form.data.hopper_empty}
-                                    onChange={(event) => form.setData('hopper_empty', event.target.checked)}
-                                    disabled={!available || pending || form.processing}
-                                    required
-                                />
-                                Hopper sudah kosong dan jalur gerak katup bebas.
-                            </Label>
+                <form className="flex min-h-0 flex-auto flex-col" onSubmit={submit}>
+                    <DialogBody className="space-y-4">
+                        {!available && (
+                            <p role="status" className="text-sm text-muted-foreground">
+                                {active ? 'Tunggu ESP32 kembali online untuk mengirim setelan.' : 'Tunggu ESP32 melaporkan setelannya setelah firmware terbaru dipasang.'}
+                            </p>
                         )}
-                        {requestError && <p role="alert" className="text-sm text-destructive">{requestError}</p>}
-                        <DialogFooter>
-                            <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Tutup</Button>
+                        <DeviceSettingsStatus command={coop.latest_settings_command} />
+                        {active && (
+                            <>
+                                <fieldset disabled={!available || pending || form.processing} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                                    {deviceFields.map(({ key, label, min, max }) => (
+                                        <div key={key} className="space-y-1.5">
+                                            <Label htmlFor={key}>{label}</Label>
+                                            <Input
+                                                id={key}
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={min}
+                                                max={max}
+                                                step="1"
+                                                required
+                                                value={form.data[key]}
+                                                aria-invalid={Boolean(form.errors[key])}
+                                                onChange={(event) => form.setData(key, event.target.value)}
+                                            />
+                                            {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
+                                        </div>
+                                    ))}
+                                </fieldset>
+                                {closedAngleChanged && (
+                                    <Label className="items-start">
+                                        <input
+                                            type="checkbox"
+                                            checked={form.data.hopper_empty}
+                                            onChange={(event) => form.setData('hopper_empty', event.target.checked)}
+                                            disabled={!available || pending || form.processing}
+                                            required
+                                        />
+                                        Hopper sudah kosong dan jalur gerak katup bebas.
+                                    </Label>
+                                )}
+                                {requestError && <p role="alert" className="text-sm text-destructive">{requestError}</p>}
+                            </>
+                        )}
+                    </DialogBody>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Tutup</Button>
+                        {active && (
                             <Button type="submit" disabled={!available || pending || form.processing || (closedAngleChanged && !form.data.hopper_empty)}>
                                 {form.processing ? 'Mengirim…' : 'Kirim ke ESP32'}
                             </Button>
-                        </DialogFooter>
-                    </form>
-                )}
+                        )}
+                    </DialogFooter>
+                </form>
             </DialogContent>
         </Dialog>
     );
@@ -722,18 +727,20 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                             Kosongkan hopper dan biarkan timbangan stabil sampai ESP32 mengonfirmasi titik nol tersimpan.
                         </DialogDescription>
                     </DialogHeader>
-                    <form className="grid gap-4" onSubmit={submitTare}>
-                        <Label className="flex items-center gap-2">
-                            <input
-                                type="checkbox"
-                                checked={tareForm.data.hopper_empty}
-                                onChange={(event) => tareForm.setData('hopper_empty', event.target.checked)}
-                                disabled={tareForm.processing}
-                                required
-                            />
-                            Hopper sudah kosong dan tidak sedang disentuh
-                        </Label>
-                        {tareForm.errors.hopper_empty && <p role="alert" className="text-sm text-destructive">{tareForm.errors.hopper_empty}</p>}
+                    <form className="flex min-h-0 flex-auto flex-col" onSubmit={submitTare}>
+                        <DialogBody className="space-y-4">
+                            <Label className="flex items-center gap-2">
+                                <input
+                                    type="checkbox"
+                                    checked={tareForm.data.hopper_empty}
+                                    onChange={(event) => tareForm.setData('hopper_empty', event.target.checked)}
+                                    disabled={tareForm.processing}
+                                    required
+                                />
+                                Hopper sudah kosong dan tidak sedang disentuh
+                            </Label>
+                            {tareForm.errors.hopper_empty && <p role="alert" className="text-sm text-destructive">{tareForm.errors.hopper_empty}</p>}
+                        </DialogBody>
                         <DialogFooter>
                             <Button type="button" variant="outline" disabled={tareForm.processing} onClick={() => setTareCoop(null)}>Batal</Button>
                             <Button type="submit" disabled={!tareForm.data.hopper_empty || tareForm.processing}>
@@ -745,9 +752,16 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
             </Dialog>
 
             {/* Create / Edit Modal Dialog */}
-            <Dialog open={isOpen} onOpenChange={setIsOpen}>
-                <DialogContent className="border border-slate-200 bg-white sm:max-w-2xl sm:p-8 dark:border-white/[0.08] dark:bg-slate-900">
-                    <DialogHeader className="mb-4">
+            <Dialog
+                open={isOpen}
+                onOpenChange={(open) => {
+                    if (!processing) {
+                        setIsOpen(open);
+                    }
+                }}
+            >
+                <DialogContent className="border border-slate-200 bg-white sm:max-w-2xl dark:border-white/[0.08] dark:bg-slate-900">
+                    <DialogHeader>
                         <DialogTitle className="text-slate-900 dark:text-white text-xl">
                             {editCoop ? 'Edit Data Kandang' : 'Tambah Kandang Baru'}
                         </DialogTitle>
@@ -756,126 +770,131 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
                         </DialogDescription>
                     </DialogHeader>
 
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {/* Node ID (MAC Address) */}
-                            <div className="space-y-2">
-                                <Label htmlFor="node_id" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Node ID ESP32
-                                </Label>
-                                <Input
-                                    id="node_id"
-                                    value={data.node_id}
-                                    onChange={(e) => setData('node_id', e.target.value)}
-                                    placeholder="Contoh: A4:CF:12:8B:3E:01"
-                                    required
-                                    disabled={!!editCoop}
-                                    className={`bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500 ${
-                                        editCoop ? 'bg-slate-50 text-slate-400 dark:bg-slate-800/40 dark:text-slate-500' : ''
-                                    }`}
-                                />
-                                {errors.node_id && <p className="text-xs text-destructive">{errors.node_id}</p>}
-                                {editCoop && <p className="text-xs text-slate-400">Node ID tidak dapat diubah setelah disimpan.</p>}
-                            </div>
-
-                            {/* Nama Kandang */}
-                            <div className="space-y-2">
-                                <Label htmlFor="coop_name" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Nama Kandang
-                                </Label>
-                                <Input
-                                    id="coop_name"
-                                    value={data.coop_name}
-                                    onChange={(e) => setData('coop_name', e.target.value)}
-                                    placeholder="Contoh: Kandang Broiler A1"
-                                    required
-                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
-                                />
-                                {errors.coop_name && <p className="text-xs text-destructive">{errors.coop_name}</p>}
-                            </div>
-
-                            {/* Populasi Ayam */}
-                            <div className="space-y-2">
-                                <Label htmlFor="population" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Populasi Ayam (Ekor)
-                                </Label>
-                                <Input
-                                    id="population"
-                                    type="number"
-                                    min="1"
-                                    value={data.population || ''}
-                                    onChange={(e) => setData('population', parseInt(e.target.value) || 0)}
-                                    placeholder="Contoh: 1000"
-                                    required
-                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
-                                />
-                                {errors.population && <p className="text-xs text-destructive">{errors.population}</p>}
-                            </div>
-
-                            {/* Tanggal Mulai */}
-                            <div className="space-y-2">
-                                <Label htmlFor="start_date" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Tanggal Mulai (Day In)
-                                </Label>
-                                <Input
-                                    id="start_date"
-                                    type="date"
-                                    value={data.start_date}
-                                    onChange={(e) => setData('start_date', e.target.value)}
-                                    required
-                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
-                                />
-                                {errors.start_date && <p className="text-xs text-destructive">{errors.start_date}</p>}
-                            </div>
-                            <fieldset className="space-y-2">
-                                <legend className="text-sm font-medium">Jam pemberian pakan ({feedingTimezone})</legend>
-                                <p className="text-xs text-slate-500 dark:text-slate-400">
-                                    Satu jam untuk setiap sesi. Kosongkan semua jam untuk mematikan jadwal.
-                                </p>
-                                <div className="max-h-40 space-y-2 overflow-y-auto">
-                                    {data.feeding_times.map((time, index) => {
-                                        const error = errors[`feeding_times.${index}`];
-
-                                        return (
-                                            <div key={index} className="space-y-1">
-                                                <div className="flex items-center gap-2">
-                                                    <Input
-                                                        aria-label={`Jam sesi ${index + 1}`}
-                                                        type="time"
-                                                        value={time}
-                                                        required
-                                                        onChange={(event) =>
-                                                            setData('feeding_times', data.feeding_times.map((value, position) =>
-                                                                position === index ? event.target.value : value,
-                                                            ))
-                                                        }
-                                                    />
-                                                    <Button type="button" variant="outline" onClick={() => setData('feeding_times', data.feeding_times.filter((_, position) => position !== index))}>
-                                                        Hapus
-                                                    </Button>
-                                                </div>
-                                                {error && <p className="text-xs text-destructive">{error}</p>}
-                                            </div>
-                                        );
-                                    })}
+                    <form onSubmit={handleSubmit} className="flex min-h-0 flex-auto flex-col">
+                        <DialogBody>
+                            <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
+                                {/* Node ID (MAC Address) */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="node_id" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Node ID ESP32
+                                    </Label>
+                                    <Input
+                                        id="node_id"
+                                        value={data.node_id}
+                                        onChange={(e) => setData('node_id', e.target.value)}
+                                        placeholder="Contoh: A4:CF:12:8B:3E:01"
+                                        required
+                                        disabled={!!editCoop}
+                                        className={`bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500 ${
+                                            editCoop ? 'bg-slate-50 text-slate-400 dark:bg-slate-800/40 dark:text-slate-500' : ''
+                                        }`}
+                                    />
+                                    {errors.node_id && <p className="text-xs text-destructive">{errors.node_id}</p>}
+                                    {editCoop && <p className="text-xs text-slate-400">Node ID tidak dapat diubah setelah disimpan.</p>}
                                 </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={data.feeding_times.length >= 1440}
-                                    onClick={() => setData('feeding_times', [...data.feeding_times, ''])}
-                                >
-                                    <Plus className="h-4 w-4" /> Tambah sesi
-                                </Button>
-                                {errors.feeding_times && <p className="text-xs text-destructive">{errors.feeding_times}</p>}
-                            </fieldset>
-                        </div>
 
-                        <DialogFooter className="pt-4 gap-2">
+                                {/* Nama Kandang */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="coop_name" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Nama Kandang
+                                    </Label>
+                                    <Input
+                                        id="coop_name"
+                                        value={data.coop_name}
+                                        onChange={(e) => setData('coop_name', e.target.value)}
+                                        placeholder="Contoh: Kandang Broiler A1"
+                                        required
+                                        className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    />
+                                    {errors.coop_name && <p className="text-xs text-destructive">{errors.coop_name}</p>}
+                                </div>
+
+                                {/* Populasi Ayam */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="population" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Populasi Ayam (Ekor)
+                                    </Label>
+                                    <Input
+                                        id="population"
+                                        type="number"
+                                        min="1"
+                                        value={data.population || ''}
+                                        onChange={(e) => setData('population', parseInt(e.target.value) || 0)}
+                                        placeholder="Contoh: 1000"
+                                        required
+                                        className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    />
+                                    {errors.population && <p className="text-xs text-destructive">{errors.population}</p>}
+                                </div>
+
+                                {/* Tanggal Mulai */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="start_date" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Tanggal Mulai (Day In)
+                                    </Label>
+                                    <Input
+                                        id="start_date"
+                                        type="date"
+                                        value={data.start_date}
+                                        onChange={(e) => setData('start_date', e.target.value)}
+                                        required
+                                        className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    />
+                                    {errors.start_date && <p className="text-xs text-destructive">{errors.start_date}</p>}
+                                </div>
+                                <fieldset className="min-w-0 space-y-3 md:col-span-2">
+                                    <legend className="text-sm font-medium">Jam pemberian pakan ({feedingTimezone})</legend>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Satu jam untuk setiap sesi. Kosongkan semua jam untuk mematikan jadwal.
+                                    </p>
+                                    <div className="space-y-2">
+                                        {data.feeding_times.map((time, index) => {
+                                            const error = errors[`feeding_times.${index}`];
+
+                                            return (
+                                                <div key={index} className="space-y-1">
+                                                    <div className="flex items-center gap-2">
+                                                        <Input
+                                                            className="min-w-0 flex-1"
+                                                            aria-label={`Jam sesi ${index + 1}`}
+                                                            type="time"
+                                                            value={time}
+                                                            required
+                                                            onChange={(event) =>
+                                                                setData('feeding_times', data.feeding_times.map((value, position) =>
+                                                                    position === index ? event.target.value : value,
+                                                                ))
+                                                            }
+                                                        />
+                                                        <Button className="shrink-0" type="button" variant="outline" onClick={() => setData('feeding_times', data.feeding_times.filter((_, position) => position !== index))}>
+                                                            Hapus
+                                                        </Button>
+                                                    </div>
+                                                    {error && <p className="text-xs text-destructive">{error}</p>}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    <Button
+                                        className="w-full sm:w-auto"
+                                        type="button"
+                                        variant="outline"
+                                        disabled={data.feeding_times.length >= 1440}
+                                        onClick={() => setData('feeding_times', [...data.feeding_times, ''])}
+                                    >
+                                        <Plus className="h-4 w-4" /> Tambah sesi
+                                    </Button>
+                                    {errors.feeding_times && <p className="text-xs text-destructive">{errors.feeding_times}</p>}
+                                </fieldset>
+                            </div>
+                        </DialogBody>
+
+                        <DialogFooter>
                             <Button
                                 type="button"
                                 variant="outline"
                                 onClick={() => setIsOpen(false)}
+                                disabled={processing}
                                 className="dark:border-white/[0.08] dark:text-slate-300"
                             >
                                 Batal

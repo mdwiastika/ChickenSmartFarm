@@ -13,6 +13,7 @@ import Pagination from '@/components/Pagination';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
+    DialogBody,
     DialogContent,
     DialogDescription,
     DialogFooter,
@@ -356,9 +357,16 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
             </div>
 
             {/* Create / Edit Modal Dialog */}
-            <Dialog open={isOpen} onOpenChange={setIsOpen}>
-                <DialogContent className="border border-slate-200 bg-white p-4 sm:max-w-2xl sm:p-8 dark:border-white/[0.08] dark:bg-slate-900">
-                    <DialogHeader className="mb-4">
+            <Dialog
+                open={isOpen}
+                onOpenChange={(open) => {
+                    if (!processing) {
+                        setIsOpen(open);
+                    }
+                }}
+            >
+                <DialogContent className="border border-slate-200 bg-white sm:max-w-2xl dark:border-white/[0.08] dark:bg-slate-900">
+                    <DialogHeader>
                         <DialogTitle className="text-slate-900 dark:text-white text-xl">
                             {editRule ? 'Edit Aturan Fuzzy' : 'Tambah Aturan Fuzzy Baru'}
                         </DialogTitle>
@@ -367,108 +375,110 @@ export default function FuzzyRulesIndex({ fuzzyRules, filters, success }: Props)
                         </DialogDescription>
                     </DialogHeader>
 
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {/* Fase Umur (age_phase) */}
-                            <div className="space-y-2">
-                                <Label htmlFor="age_phase" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Fase Umur
-                                </Label>
-                                <select
-                                    id="age_phase"
-                                    value={data.age_phase}
-                                    onChange={(e) => setData('age_phase', parseInt(e.target.value))}
-                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                                >
-                                    <option value={1}>Fase 1 (Starter 1: 1-7 hari)</option>
-                                    <option value={2}>Fase 2 (Starter 2: 8-14 hari)</option>
-                                    <option value={3}>Fase 3 (Finisher 1: 15-21 hari)</option>
-                                    <option value={4}>Fase 4 (Finisher 2: 22-28 hari)</option>
-                                    <option value={5}>Fase 5 (Finisher 3: 29-35 hari)</option>
-                                    <option value={6}>Fase 6 (Finisher 4: &gt;35 hari)</option>
-                                </select>
-                                {errors.age_phase && <p className="text-xs text-destructive">{errors.age_phase}</p>}
+                    <form onSubmit={handleSubmit} className="flex min-h-0 flex-auto flex-col">
+                        <DialogBody className="space-y-4 sm:space-y-6">
+                            <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
+                                {/* Fase Umur (age_phase) */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="age_phase" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Fase Umur
+                                    </Label>
+                                    <select
+                                        id="age_phase"
+                                        value={data.age_phase}
+                                        onChange={(e) => setData('age_phase', parseInt(e.target.value))}
+                                        className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 md:text-sm shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                                    >
+                                        <option value={1}>Fase 1 (Starter 1: 1-7 hari)</option>
+                                        <option value={2}>Fase 2 (Starter 2: 8-14 hari)</option>
+                                        <option value={3}>Fase 3 (Finisher 1: 15-21 hari)</option>
+                                        <option value={4}>Fase 4 (Finisher 2: 22-28 hari)</option>
+                                        <option value={5}>Fase 5 (Finisher 3: 29-35 hari)</option>
+                                        <option value={6}>Fase 6 (Finisher 4: &gt;35 hari)</option>
+                                    </select>
+                                    {errors.age_phase && <p className="text-xs text-destructive">{errors.age_phase}</p>}
+                                </div>
+
+                                {/* Tingkat THI (thi_level) */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="thi_level" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Tingkat THI
+                                    </Label>
+                                    <select
+                                        id="thi_level"
+                                        value={data.thi_level}
+                                        onChange={(e) => setData('thi_level', parseInt(e.target.value))}
+                                        className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 md:text-sm shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                                    >
+                                        <option value={1}>Level 1 (Nyaman / Dingin-Normal)</option>
+                                        <option value={2}>Level 2 (Waspada / Ringan)</option>
+                                        <option value={3}>Level 3 (Bahaya / Sedang)</option>
+                                        <option value={4}>Level 4 (Sangat Bahaya / Berat)</option>
+                                    </select>
+                                    {errors.thi_level && <p className="text-xs text-destructive">{errors.thi_level}</p>}
+                                </div>
+
+                                {/* Target Pakan (target_feed) */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="target_feed" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Target Pakan (Gram)
+                                    </Label>
+                                    <Input
+                                        id="target_feed"
+                                        type="number"
+                                        min={0}
+                                        value={data.target_feed}
+                                        onChange={(e) => setData('target_feed', parseInt(e.target.value) || 0)}
+                                        placeholder="Contoh: 120"
+                                        required
+                                        className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    />
+                                    {errors.target_feed && <p className="text-xs text-destructive">{errors.target_feed}</p>}
+                                </div>
+
+                                {/* Multiplier (multiplier) */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="multiplier" className="text-slate-700 dark:text-slate-300 font-medium">
+                                        Faktor Multiplier
+                                    </Label>
+                                    <Input
+                                        id="multiplier"
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        value={data.multiplier}
+                                        onChange={(e) => setData('multiplier', parseFloat(e.target.value) || 0)}
+                                        placeholder="Contoh: 1.15"
+                                        required
+                                        className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    />
+                                    {errors.multiplier && <p className="text-xs text-destructive">{errors.multiplier}</p>}
+                                </div>
                             </div>
 
-                            {/* Tingkat THI (thi_level) */}
+                            {/* Deskripsi (description) */}
                             <div className="space-y-2">
-                                <Label htmlFor="thi_level" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Tingkat THI
+                                <Label htmlFor="description" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    Deskripsi Aturan
                                 </Label>
-                                <select
-                                    id="thi_level"
-                                    value={data.thi_level}
-                                    onChange={(e) => setData('thi_level', parseInt(e.target.value))}
-                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                                >
-                                    <option value={1}>Level 1 (Nyaman / Dingin-Normal)</option>
-                                    <option value={2}>Level 2 (Waspada / Ringan)</option>
-                                    <option value={3}>Level 3 (Bahaya / Sedang)</option>
-                                    <option value={4}>Level 4 (Sangat Bahaya / Berat)</option>
-                                </select>
-                                {errors.thi_level && <p className="text-xs text-destructive">{errors.thi_level}</p>}
-                            </div>
-
-                            {/* Target Pakan (target_feed) */}
-                            <div className="space-y-2">
-                                <Label htmlFor="target_feed" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Target Pakan (Gram)
-                                </Label>
-                                <Input
-                                    id="target_feed"
-                                    type="number"
-                                    min={0}
-                                    value={data.target_feed}
-                                    onChange={(e) => setData('target_feed', parseInt(e.target.value) || 0)}
-                                    placeholder="Contoh: 120"
+                                <textarea
+                                    id="description"
+                                    rows={3}
+                                    value={data.description}
+                                    onChange={(e) => setData('description', e.target.value)}
+                                    placeholder="Jelaskan dasar aturan fuzzy ini..."
                                     required
-                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
+                                    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-700 md:text-sm shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
                                 />
-                                {errors.target_feed && <p className="text-xs text-destructive">{errors.target_feed}</p>}
+                                {errors.description && <p className="text-xs text-destructive">{errors.description}</p>}
                             </div>
-
-                            {/* Multiplier (multiplier) */}
-                            <div className="space-y-2">
-                                <Label htmlFor="multiplier" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    Faktor Multiplier
-                                </Label>
-                                <Input
-                                    id="multiplier"
-                                    type="number"
-                                    step="0.01"
-                                    min={0}
-                                    value={data.multiplier}
-                                    onChange={(e) => setData('multiplier', parseFloat(e.target.value) || 0)}
-                                    placeholder="Contoh: 1.15"
-                                    required
-                                    className="bg-white dark:bg-slate-800 dark:border-white/[0.08] dark:text-white focus-visible:ring-sky-500"
-                                />
-                                {errors.multiplier && <p className="text-xs text-destructive">{errors.multiplier}</p>}
-                            </div>
-                        </div>
-
-                        {/* Deskripsi (description) */}
-                        <div className="space-y-2">
-                            <Label htmlFor="description" className="text-slate-700 dark:text-slate-300 font-medium">
-                                Deskripsi Aturan
-                            </Label>
-                            <textarea
-                                id="description"
-                                rows={3}
-                                value={data.description}
-                                onChange={(e) => setData('description', e.target.value)}
-                                placeholder="Jelaskan dasar aturan fuzzy ini..."
-                                required
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-xs focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 focus:outline-hidden dark:border-white/[0.08] dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                            />
-                            {errors.description && <p className="text-xs text-destructive">{errors.description}</p>}
-                        </div>
-
-                        <DialogFooter className="pt-4 gap-2">
+                        </DialogBody>
+                        <DialogFooter>
                             <Button
                                 type="button"
                                 variant="outline"
                                 onClick={() => setIsOpen(false)}
+                                disabled={processing}
                                 className="dark:border-white/[0.08] dark:text-slate-300"
                             >
                                 Batal

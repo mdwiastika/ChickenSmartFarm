@@ -37,6 +37,7 @@ import { DisclosureCard } from '@/components/disclosure-card';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
+    DialogBody,
     DialogContent,
     DialogDescription,
     DialogFooter,
@@ -455,23 +456,25 @@ function FeedingMeasurementDialog({ log, onClose }: { log: FeedingLogEntry; onCl
                         {formatDateTime(log.timestamp)} · Pakan keluar {grams.format(log.dispensed_grams ?? 0)} g
                     </DialogDescription>
                 </DialogHeader>
-                <form className="grid gap-4" onSubmit={save}>
-                    {fields.map(({ key, label, hint }) => (
-                        <div key={key} className="grid gap-1.5">
-                            <Label htmlFor={key}>{label}</Label>
-                            <Input
-                                id={key}
-                                inputMode="decimal"
-                                required={key === 'leftover_feed_grams'}
-                                value={form.data[key]}
-                                aria-invalid={Boolean(form.errors[key])}
-                                aria-describedby={`${key}-hint`}
-                                onChange={(event) => form.setData(key, event.target.value)}
-                            />
-                            <p id={`${key}-hint`} className="text-xs text-muted-foreground">{hint}</p>
-                            {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
-                        </div>
-                    ))}
+                <form className="flex min-h-0 flex-auto flex-col" onSubmit={save}>
+                    <DialogBody className="space-y-4">
+                        {fields.map(({ key, label, hint }) => (
+                            <div key={key} className="grid gap-1.5">
+                                <Label htmlFor={key}>{label}</Label>
+                                <Input
+                                    id={key}
+                                    inputMode="decimal"
+                                    required={key === 'leftover_feed_grams'}
+                                    value={form.data[key]}
+                                    aria-invalid={Boolean(form.errors[key])}
+                                    aria-describedby={`${key}-hint`}
+                                    onChange={(event) => form.setData(key, event.target.value)}
+                                />
+                                <p id={`${key}-hint`} className="text-xs text-muted-foreground">{hint}</p>
+                                {form.errors[key] && <p role="alert" className="text-xs text-destructive">{form.errors[key]}</p>}
+                            </div>
+                        ))}
+                    </DialogBody>
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>Batal</Button>
                         <Button type="submit" disabled={form.processing}>{form.processing ? 'Menyimpan…' : 'Simpan hasil timbang'}</Button>
