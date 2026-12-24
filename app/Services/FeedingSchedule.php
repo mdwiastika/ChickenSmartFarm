@@ -91,6 +91,7 @@ class FeedingSchedule
                 'humidity' => $sample->humidity,
                 'sampled_at' => $sample->created_at->toIso8601String(),
                 'sampled_at_ms' => $sample->sampled_at_ms,
+                'sampled_uptime_ms' => $sample->sampled_uptime_ms,
                 'sample_boot_id' => $sample->boot_id,
                 'sample_sequence' => $sample->sequence,
             ];

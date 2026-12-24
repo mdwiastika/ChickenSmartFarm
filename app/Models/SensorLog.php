@@ -33,6 +33,7 @@ class SensorLog extends Model
             'feed_weight_actual' => 'float',
             'received_at_ms' => 'integer',
             'sampled_at_ms' => 'integer',
+            'sampled_uptime_ms' => 'integer',
         ];
     }
 

@@ -18,7 +18,7 @@ beforeEach(function () {
     $this->schedule = app(FeedingSchedule::class);
 });
 
-function latencyTelemetry(Coop $coop, CarbonImmutable $sampledAt, int $sequence): array
+function latencyTelemetry(Coop $coop, CarbonImmutable $sampledAt, int $sequence, ?int $sampleUptime = null): array
 {
     return [
         'topic' => "smartfarm/devices/{$coop->node_id}/telemetry",
@@ -27,7 +27,7 @@ function latencyTelemetry(Coop $coop, CarbonImmutable $sampledAt, int $sequence)
             'device_id' => $coop->node_id, 'boot_id' => '1234abcd', 'seq' => $sequence,
             'sampled_at' => $sampledAt->getTimestamp(), 'sampled_at_ms' => (int) $sampledAt->valueOf(),
             'suhu' => 30, 'rh' => 70, 'berat_gram' => 2000,
-        ], JSON_THROW_ON_ERROR),
+        ] + ($sampleUptime === null ? [] : ['sampled_uptime_ms' => $sampleUptime]), JSON_THROW_ON_ERROR),
     ];
 }
 
@@ -67,8 +67,50 @@ test('a new telemetry sample triggers the due session exactly once, while pre-sl
     expect(Artisan::call('iot:latency', ['device_id' => $this->coop->node_id]))->toBe(0);
     $lines = explode("\n", trim(Artisan::output()));
     $row = array_combine(str_getcsv($lines[0], ',', '"', ''), str_getcsv($lines[1], ',', '"', ''));
-    expect($row['end_to_end_ms'])->toBe('210');
+    expect($row['end_to_end_ms'])->toBe('210')
+        ->and($row['end_to_end_basis'])->toBe('wall_clock');
 });
+
+test('end-to-end latency uses the device uptime only when actuation and telemetry share a boot', function (string $actuatedBootId, int $actuatedUptime, string $expectedLatency, string $expectedBasis) {
+    $sampled = $this->slot->addMilliseconds(200);
+    $received = $sampled->addMilliseconds(50);
+    $this->travelTo($received);
+
+    $sample = $this->mqtt->receive(latencyTelemetry($this->coop, $sampled, 1, 1234567), $received);
+    expect($sample->sampled_uptime_ms)->toBe(1234567);
+
+    $command = $this->schedule->prepareFromTelemetry($sample, $received);
+    expect($command->prediction['sampled_uptime_ms'])->toBe(1234567);
+
+    $this->mqtt->receive([
+        'topic' => "smartfarm/devices/{$this->coop->node_id}/ack",
+        'qos' => 1,
+        'payload' => json_encode([
+            'device_id' => $this->coop->node_id,
+            'command_id' => $command->id,
+            'status' => 'completed',
+            'start_grams' => 2000,
+            'end_grams' => 2000 - $command->target_grams,
+            'actuated_at_ms' => (int) $sampled->subMilliseconds(40)->valueOf(),
+            'actuated_uptime_ms' => $actuatedUptime,
+            'actuated_boot_id' => $actuatedBootId,
+        ], JSON_THROW_ON_ERROR),
+    ]);
+
+    expect($command->fresh()->result['actuated_uptime_ms'])->toBe($actuatedUptime)
+        ->and($command->fresh()->result['actuated_boot_id'])->toBe($actuatedBootId);
+
+    expect(Artisan::call('iot:latency', ['device_id' => $this->coop->node_id]))->toBe(0);
+    $lines = explode("\n", trim(Artisan::output()));
+    $row = array_combine(str_getcsv($lines[0], ',', '"', ''), str_getcsv($lines[1], ',', '"', ''));
+
+    expect($row['end_to_end_ms'])->toBe($expectedLatency)
+        ->and($row['end_to_end_basis'])->toBe($expectedBasis);
+})->with([
+    'same boot despite wall clock correction' => ['1234abcd', 1234777, '210', 'monotonic'],
+    'different boot' => ['deadbeef', 1234777, '', ''],
+    'uptime before the sample' => ['1234abcd', 1234500, '', ''],
+]);
 
 test('scheduler recovers a missed live trigger after the scheduled minute', function () {
     $received = $this->slot->addSeconds(5);

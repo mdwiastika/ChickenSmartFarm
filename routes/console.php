@@ -134,6 +134,7 @@ Artisan::command('iot:latency {device_id} {--limit=50}', function () {
         'inference_started_at_ms', 'inference_finished_at_ms', 'command_created_at_ms', 'publish_started_at_ms',
         'broker_ack_at_ms', 'actuated_at_ms', 'sensor_ke_laravel_ms', 'inferensi_ms',
         'publish_ke_puback_ms', 'publish_ke_servo_ms', 'end_to_end_ms',
+        'sampled_uptime_ms', 'actuated_uptime_ms', 'sample_boot_id', 'actuated_boot_id', 'end_to_end_basis',
     ], ',', '"', '');
 
     $difference = fn ($end, $start) => $end === null || $start === null || $end < $start ? null : $end - $start;
@@ -148,12 +149,26 @@ Artisan::command('iot:latency {device_id} {--limit=50}', function () {
             $publish = $timing['publish_started_at_ms'] ?? null;
             $ack = $timing['broker_ack_at_ms'] ?? null;
             $actuated = $command->result['actuated_at_ms'] ?? null;
+            $sampleUptime = $command->prediction['sampled_uptime_ms'] ?? null;
+            $actuatedUptime = $command->result['actuated_uptime_ms'] ?? null;
+            $sampleBootId = $command->prediction['sample_boot_id'] ?? null;
+            $actuatedBootId = $command->result['actuated_boot_id'] ?? null;
+            $endToEnd = null;
+            $basis = null;
+            if ($sampleUptime === null && $actuatedUptime === null) {
+                $endToEnd = $difference($actuated, $sample);
+                $basis = $endToEnd === null ? null : 'wall_clock';
+            } elseif ($sampleBootId !== null && $sampleBootId === $actuatedBootId) {
+                $endToEnd = $difference($actuatedUptime, $sampleUptime);
+                $basis = $endToEnd === null ? null : 'monotonic';
+            }
             fputcsv($output, [
                 $command->id, $command->scheduled_at->tz('Asia/Jakarta')->format('Y-m-d H:i:s'),
                 $command->status, $timing['trigger'] ?? null, $timing['publisher'] ?? null, $timing['publish_attempts'] ?? null,
                 $sample, $received, $start, $end, $timing['command_created_at_ms'] ?? null, $publish, $ack, $actuated,
                 $difference($received, $sample), $difference($end, $start), $difference($ack, $publish),
-                $difference($actuated, $publish), $difference($actuated, $sample),
+                $difference($actuated, $publish), $endToEnd,
+                $sampleUptime, $actuatedUptime, $sampleBootId, $actuatedBootId, $basis,
             ], ',', '"', '');
         });
     rewind($output);
