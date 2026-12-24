@@ -5,7 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['coop_id', 'operation', 'scheduled_at', 'expires_at', 'target_grams', 'status', 'prediction', 'parameters', 'result'])]
+#[Fillable(['coop_id', 'operation', 'scheduled_at', 'expires_at', 'target_grams', 'status', 'prediction', 'parameters', 'result', 'timing'])]
 class FeedCommand extends Model
 {
     public const FEED = 'feed';
@@ -33,6 +33,7 @@ class FeedCommand extends Model
             'prediction' => 'array',
             'parameters' => 'array',
             'result' => 'array',
+            'timing' => 'array',
         ];
     }
 

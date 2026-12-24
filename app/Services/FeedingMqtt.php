@@ -13,11 +13,79 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use RuntimeException;
+use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 class FeedingMqtt
 {
     private const TOPIC = 'smartfarm/devices/';
+
+    /** @var array<string, PersistentMqttPublisher> */
+    private array $publishers = [];
+
+    private ?string $lineBuffering = null;
+
+    private int $nextPublisherRefresh = 0;
+
+    public function enablePersistentPublishing(): void
+    {
+        if (config('iot.enabled') && config('iot.mqtt_persistent')) {
+            $this->lineBuffering = (new ExecutableFinder)->find('stdbuf');
+            $this->maintainPublishers();
+        }
+    }
+
+    public function maintainPublishers(): void
+    {
+        if ($this->lineBuffering === null) {
+            return;
+        }
+
+        foreach ($this->publishers as $deviceId => $publisher) {
+            if (! $publisher->running()) {
+                unset($this->publishers[$deviceId]);
+            }
+        }
+
+        if (hrtime(true) < $this->nextPublisherRefresh) {
+            return;
+        }
+        $this->nextPublisherRefresh = hrtime(true) + 30_000_000_000;
+        $devices = DB::table('coop_feeding_schedules')->distinct()->pluck('coop_id')
+            ->filter(fn (string $id) => FeedingSchedule::isDeviceId($id))->all();
+
+        foreach (array_diff(array_keys($this->publishers), $devices) as $deviceId) {
+            $this->publishers[$deviceId]->stop();
+            unset($this->publishers[$deviceId]);
+        }
+        foreach ($devices as $deviceId) {
+            $this->warmPublisher($deviceId);
+        }
+    }
+
+    public function stopPublishers(): void
+    {
+        foreach ($this->publishers as $publisher) {
+            $publisher->stop();
+        }
+        $this->publishers = [];
+    }
+
+    private function warmPublisher(string $deviceId): void
+    {
+        if ($this->lineBuffering === null || isset($this->publishers[$deviceId])) {
+            return;
+        }
+
+        try {
+            $this->publishers[$deviceId] = new PersistentMqttPublisher([
+                $this->lineBuffering, '-oL', '-eL', ...$this->client('mosquitto_pub'), '-q', '1',
+                '-i', 'sf-pub-'.bin2hex(random_bytes(8)), '-t', self::TOPIC.$deviceId.'/command', '-l', '-d',
+            ]);
+        } catch (RuntimeException) {
+            report(new RuntimeException('Gagal memulai publisher MQTT persisten. Publisher biasa tetap tersedia.'));
+        }
+    }
 
     public function subscriber(): Process
     {
@@ -32,7 +100,8 @@ class FeedingMqtt
 
     public function send(FeedCommand $command): bool
     {
-        if ($command->expires_at->isPast()) {
+        if ($command->expires_at->isPast() || ($command->status === 'queued' && ! $this->claim($command))
+            || $command->status !== 'dispatching') {
             return false;
         }
 
@@ -53,17 +122,73 @@ class FeedingMqtt
             $commandData['url'] = FeederFirmware::downloadUrl($command);
         }
         $payload = json_encode($commandData, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-        $process = new Process([
-            ...$this->client('mosquitto_pub'), '-q', '1', '-t', $topic, '-s',
-        ], input: $payload, timeout: 5);
-        $process->mustRun();
+        $timing = ($command->timing ?? []) + ['command_created_at_ms' => null];
+        $timing['publish_started_at_ms'] = (int) now()->valueOf();
+        $timing['publish_attempts'] = ($timing['publish_attempts'] ?? 0) + 1;
+        $timing['broker_ack_at_ms'] = null;
+        $timing['publisher'] = null;
+        FeedCommand::whereKey($command->id)->update(['timing' => json_encode($timing, JSON_THROW_ON_ERROR)]);
 
-        DB::transaction(function () use ($command, $topic, $auditPayload) {
+        try {
+            $timing['publisher'] = $this->publish($command->coop_id, $topic, $payload);
+        } catch (RuntimeException $error) {
+            // A retry uses the identical command ID and the ESP32 ledger prevents a second opening.
+            if ($command->operation === FeedCommand::FEED) {
+                FeedCommand::whereKey($command->id)->where('status', 'dispatching')->update(['status' => 'queued']);
+            }
+            throw $error;
+        }
+        $timing['broker_ack_at_ms'] = (int) now()->valueOf();
+
+        DB::transaction(function () use ($command, $topic, $auditPayload, $timing) {
             FeedCommand::whereKey($command->id)->whereIn('status', ['queued', 'dispatching'])->update(['status' => 'sent']);
-            $this->audit($topic, $auditPayload, 1, 'sent');
+            FeedCommand::whereKey($command->id)->update(['timing' => json_encode($timing, JSON_THROW_ON_ERROR)]);
+            $this->audit($topic, $auditPayload, 1, 'sent', $timing['broker_ack_at_ms']);
         });
 
         return true;
+    }
+
+    private function claim(FeedCommand $command): bool
+    {
+        $claimed = FeedCommand::whereKey($command->id)->where('status', 'queued')->where('expires_at', '>', now())
+            ->update(['status' => 'dispatching']);
+        if ($claimed === 0) {
+            return false;
+        }
+
+        $command->status = 'dispatching';
+
+        return true;
+    }
+
+    private function publish(string $deviceId, string $topic, string $payload): string
+    {
+        $this->warmPublisher($deviceId);
+        if (isset($this->publishers[$deviceId])) {
+            try {
+                if ($this->publishers[$deviceId]->publish($payload)) {
+                    return 'persistent';
+                }
+            } catch (RuntimeException $error) {
+                $this->publishers[$deviceId]->stop();
+                unset($this->publishers[$deviceId]);
+                throw $error;
+            }
+        }
+
+        $process = new Process([
+            ...$this->client('mosquitto_pub'), '-q', '1', '-t', $topic, '-s',
+        ], input: $payload, timeout: 5);
+        try {
+            if ($process->run() === 0) {
+                return 'one_shot';
+            }
+        } catch (RuntimeException $error) {
+            throw new RuntimeException('Publish MQTT gagal atau melewati batas waktu.');
+        }
+
+        throw new RuntimeException('Broker MQTT belum mengonfirmasi pengiriman.');
     }
 
     public function dispatchDeviceCommands(): void
@@ -76,10 +201,7 @@ class FeedingMqtt
         FeedCommand::whereIn('operation', $operations)
             ->where('status', 'queued')->where('expires_at', '>', now())->orderBy('id')->limit(5)
             ->get()->each(function (FeedCommand $command) {
-                $claimed = FeedCommand::whereKey($command->id)
-                    ->where('status', 'queued')->where('expires_at', '>', now())
-                    ->update(['status' => 'dispatching']);
-                if ($claimed === 0) {
+                if (! $this->claim($command)) {
                     return;
                 }
 
@@ -92,42 +214,52 @@ class FeedingMqtt
             });
     }
 
-    public function receive(array $message): void
+    public function receive(array $message, ?CarbonImmutable $receivedAt = null): ?SensorLog
     {
         $topic = $message['topic'] ?? '';
         $payload = $message['payload'] ?? '';
         if (! is_string($topic) || ! is_string($payload) || strlen($payload) > 2048
             || ! preg_match('~^smartfarm/devices/(esp32_[a-f0-9]{12})/(telemetry|heartbeat|ack)$~D', $topic, $parts)) {
-            return;
+            return null;
         }
 
         [, $deviceId, $type] = $parts;
         $data = json_decode($payload, true);
         $qos = (int) ($message['qos'] ?? 0);
+        $receivedAtMs = (int) ($receivedAt ?? CarbonImmutable::now('UTC'))->valueOf();
 
-        DB::transaction(function () use ($type, $deviceId, $data, $topic, $payload, $qos) {
+        $status = DB::transaction(function () use ($type, $deviceId, $data, $topic, $payload, $qos, $receivedAtMs) {
             if (! is_array($data) || ($data['device_id'] ?? null) !== $deviceId) {
-                $this->audit($topic, $payload, $qos, 'invalid');
+                $this->audit($topic, $payload, $qos, 'invalid', $receivedAtMs);
 
-                return;
+                return 'invalid';
             }
             $coop = Coop::lockForUpdate()->find($deviceId);
             if ($coop === null) {
-                $this->audit($topic, $payload, $qos, 'unregistered');
+                $this->audit($topic, $payload, $qos, 'unregistered', $receivedAtMs);
 
-                return;
+                return 'unregistered';
             }
 
             $status = match ($type) {
-                'telemetry' => $this->telemetry($deviceId, $data),
+                'telemetry' => $this->telemetry($deviceId, $data, $receivedAtMs),
                 'heartbeat' => $this->heartbeat($coop, $data),
                 'ack' => $this->acknowledge($coop, $data),
             };
-            $this->audit($topic, $payload, $qos, $status);
+            $this->audit($topic, $payload, $qos, $status, $receivedAtMs);
+
+            return $status;
         });
+
+        if ($type !== 'telemetry' || $status !== 'received' || ! config('iot.enabled')) {
+            return null;
+        }
+
+        return SensorLog::where('coop_id', $deviceId)->where('boot_id', $data['boot_id'])
+            ->where('sequence', $data['seq'])->where('created_at', CarbonImmutable::createFromTimestampUTC($data['sampled_at']))->first();
     }
 
-    private function telemetry(string $deviceId, array $data): string
+    private function telemetry(string $deviceId, array $data, int $receivedAtMs): string
     {
         $validator = Validator::make($data, [
             'boot_id' => ['required', 'string', 'regex:/^[a-f0-9]{8}$/D'],
@@ -147,6 +279,7 @@ class FeedingMqtt
             'boot_id' => $reading['boot_id'],
             'sequence' => $reading['seq'],
             'sampled_at_ms' => $reading['sampled_at_ms'] ?? null,
+            'received_at_ms' => $receivedAtMs,
             'temperature' => $reading['suhu'],
             'humidity' => $reading['rh'],
             'thi_value' => FeedingModel::thi($reading['suhu'], $reading['rh']),
@@ -355,14 +488,15 @@ class FeedingMqtt
         return true;
     }
 
-    private function audit(string $topic, string $payload, int $qos, string $status): void
+    private function audit(string $topic, string $payload, int $qos, string $status, int $receivedAtMs): void
     {
         MqttMessage::create([
             'topic' => $topic,
             'payload' => $payload,
             'qos' => $qos,
             'status' => $status,
-            'received_at' => now(),
+            'received_at' => CarbonImmutable::createFromTimestampMs($receivedAtMs, 'UTC'),
+            'received_at_ms' => $receivedAtMs,
         ]);
     }
 

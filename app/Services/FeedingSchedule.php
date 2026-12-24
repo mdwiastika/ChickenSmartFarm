@@ -16,80 +16,121 @@ class FeedingSchedule
 
     public function prepare(CarbonImmutable $now): void
     {
-        $local = $now->setTimezone(config('iot.timezone'));
-
         Coop::whereExists(function ($query) {
             $query->selectRaw('1')->from('coop_feeding_schedules')
                 ->whereColumn('coop_feeding_schedules.coop_id', 'coops.node_id');
-        })->lazyById(column: 'node_id')->each(function (Coop $coop) use ($now, $local) {
-            DB::transaction(function () use ($coop, $now, $local) {
-                $coop = Coop::lockForUpdate()->find($coop->node_id);
-                if ($coop === null || ! self::isDeviceId($coop->node_id)) {
-                    return;
-                }
+        })->lazyById(column: 'node_id')->each(function (Coop $coop) use ($now) {
+            $this->prepareCoop($coop->node_id, $now);
+        });
+    }
 
-                $times = DB::table('coop_feeding_schedules')->where('coop_id', $coop->node_id)->pluck('feed_time')
-                    ->map(fn (string $time) => substr($time, 0, 5));
-                $age = $coop->ageOn($local);
-                if ($times->isEmpty() || $age < 1 || $age > 42) {
-                    return;
-                }
+    public function prepareFromTelemetry(SensorLog $sample, CarbonImmutable $now): ?FeedCommand
+    {
+        if (! config('iot.enabled') || $sample->created_at->lt($now->subSeconds(10))) {
+            return null;
+        }
 
-                $sample = SensorLog::where('coop_id', $coop->node_id)
-                    ->whereNotNull('boot_id')
-                    ->where('created_at', '>=', $now->subSeconds(config('iot.sensor_max_age')))
-                    ->latest('created_at')
-                    ->first();
-                if ($sample === null) {
-                    return;
-                }
+        $slot = $now->setTimezone(config('iot.timezone'))->startOfMinute();
+        if (! DB::table('coop_feeding_schedules')->where('coop_id', $sample->coop_id)
+            ->whereIn('feed_time', [$slot->format('H:i:s'), $slot->format('H:i'), $slot->subMinute()->format('H:i:s'), $slot->subMinute()->format('H:i')])->exists()) {
+            return null;
+        }
 
-                $prediction = $this->model->predict($age, $sample->temperature, $sample->humidity);
-                $total = round($prediction['grams_per_bird'] * $coop->population, 1);
-                $prediction += [
-                    'age_days' => $age,
-                    'population' => $coop->population,
-                    'sessions' => $times->count(),
-                    'total_grams' => $total,
-                    'temperature' => $sample->temperature,
-                    'humidity' => $sample->humidity,
-                    'sampled_at' => $sample->created_at->toIso8601String(),
-                    'sampled_at_ms' => $sample->sampled_at_ms,
-                ];
+        return $this->prepareCoop($sample->coop_id, $now, $sample);
+    }
 
-                DB::table('daily_feed_targets')->insertOrIgnore([
-                    'coop_id' => $coop->node_id,
-                    'feeding_date' => $local->toDateString(),
-                    'age_days' => $age,
-                    'population' => $coop->population,
-                    'grams_per_bird' => $prediction['grams_per_bird'],
-                    'total_grams' => $total,
-                    'temperature' => $sample->temperature,
-                    'humidity' => $sample->humidity,
-                    'model_version' => $prediction['version'],
-                    'sampled_at' => $sample->created_at,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
+    private function prepareCoop(string $deviceId, CarbonImmutable $now, ?SensorLog $liveSample = null): ?FeedCommand
+    {
+        if (! self::isDeviceId($deviceId)) {
+            return null;
+        }
 
-                $slot = $local->startOfMinute();
-                foreach ([$slot->subMinute(), $slot] as $due) {
-                    if (! $due->isSameDay($local) || ! $times->contains($due->format('H:i'))) {
-                        continue;
-                    }
-                    $scheduledAt = $due->utc();
-                    if (FeedCommand::where('coop_id', $coop->node_id)->where('scheduled_at', $scheduledAt)->exists()) {
-                        continue;
-                    }
+        return DB::transaction(function () use ($deviceId, $now, $liveSample) {
+            $coop = Coop::lockForUpdate()->find($deviceId);
+            if ($coop === null) {
+                return null;
+            }
 
-                    $target = round($total / $times->count(), 1);
-                    if ($target > config('iot.max_feed_grams')) {
-                        $this->createCommand($coop, $target, $now, $scheduledAt, $prediction, 'blocked');
-                    } elseif (! $this->isBusy($coop, $now)) {
-                        $this->createCommand($coop, $target, $now, $scheduledAt, $prediction);
-                    }
-                }
+            $local = $now->setTimezone(config('iot.timezone'));
+            $times = DB::table('coop_feeding_schedules')->where('coop_id', $deviceId)->pluck('feed_time')
+                ->map(fn (string $time) => substr($time, 0, 5));
+            $age = $coop->ageOn($local);
+            if ($times->isEmpty() || $age < 1 || $age > 42) {
+                return null;
+            }
+
+            $slot = $local->startOfMinute();
+            // The minute scheduler is the fallback for the previous slot. The listener owns the current slot.
+            $candidateSlots = $liveSample === null ? [$slot->subMinute()] : [$slot->subMinute(), $slot];
+            $dueSlots = collect($candidateSlots)->filter(function (CarbonImmutable $due) use ($local, $times, $deviceId) {
+                return $due->isSameDay($local) && $times->contains($due->format('H:i'))
+                    && ! FeedCommand::where('coop_id', $deviceId)->where('scheduled_at', $due->utc())->exists();
             });
+            if ($liveSample !== null && ($dueSlots->isEmpty() || $this->isBusy($coop, $now))) {
+                return null;
+            }
+
+            $sample = $liveSample ?? SensorLog::where('coop_id', $deviceId)
+                ->whereNotNull('boot_id')
+                ->where('created_at', '>=', $now->subSeconds(config('iot.sensor_max_age')))
+                ->latest('created_at')->orderByDesc('id')->first();
+            if ($sample === null) {
+                return null;
+            }
+
+            $inferenceStartedAt = (int) now()->valueOf();
+            $prediction = $this->model->predict($age, $sample->temperature, $sample->humidity);
+            $total = round($prediction['grams_per_bird'] * $coop->population, 1);
+            $inferenceFinishedAt = (int) now()->valueOf();
+            $prediction += [
+                'age_days' => $age,
+                'population' => $coop->population,
+                'sessions' => $times->count(),
+                'total_grams' => $total,
+                'temperature' => $sample->temperature,
+                'humidity' => $sample->humidity,
+                'sampled_at' => $sample->created_at->toIso8601String(),
+                'sampled_at_ms' => $sample->sampled_at_ms,
+                'sample_boot_id' => $sample->boot_id,
+                'sample_sequence' => $sample->sequence,
+            ];
+
+            DB::table('daily_feed_targets')->insertOrIgnore([
+                'coop_id' => $deviceId,
+                'feeding_date' => $local->toDateString(),
+                'age_days' => $age,
+                'population' => $coop->population,
+                'grams_per_bird' => $prediction['grams_per_bird'],
+                'total_grams' => $total,
+                'temperature' => $sample->temperature,
+                'humidity' => $sample->humidity,
+                'model_version' => $prediction['version'],
+                'sampled_at' => $sample->created_at,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $target = round($total / $times->count(), 1);
+            foreach ($dueSlots as $due) {
+                $scheduledAt = $due->utc();
+                // A session uses a reading collected at or after its due time.
+                if ($sample->created_at->lt($scheduledAt)) {
+                    continue;
+                }
+                $timing = [
+                    'trigger' => $liveSample === null ? 'scheduler' : 'telemetry',
+                    'telemetry_received_at_ms' => $sample->received_at_ms,
+                    'inference_started_at_ms' => $inferenceStartedAt,
+                    'inference_finished_at_ms' => $inferenceFinishedAt,
+                ];
+                if ($target > config('iot.max_feed_grams')) {
+                    $this->createCommand($coop, $target, $now, $scheduledAt, $prediction, 'blocked', $timing);
+                } elseif (! $this->isBusy($coop, $now)) {
+                    return $this->createCommand($coop, $target, $now, $scheduledAt, $prediction, timing: $timing);
+                }
+            }
+
+            return null;
         });
     }
 
@@ -225,6 +266,7 @@ class FeedingSchedule
         ?CarbonImmutable $scheduledAt = null,
         ?array $prediction = null,
         string $status = 'queued',
+        ?array $timing = null,
     ): FeedCommand {
         return FeedCommand::create([
             'coop_id' => $coop->node_id,
@@ -233,6 +275,7 @@ class FeedingSchedule
             'target_grams' => $target,
             'status' => $status,
             'prediction' => $prediction,
+            'timing' => ($timing ?? ['trigger' => 'manual']) + ['command_created_at_ms' => (int) now()->valueOf()],
         ]);
     }
 }

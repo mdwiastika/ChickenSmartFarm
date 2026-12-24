@@ -31,6 +31,8 @@ class SensorLog extends Model
             'humidity' => 'float',
             'thi_value' => 'float',
             'feed_weight_actual' => 'float',
+            'received_at_ms' => 'integer',
+            'sampled_at_ms' => 'integer',
         ];
     }
 

@@ -88,6 +88,7 @@ test('a coop owner can save and clear unique feeding times', function () {
 });
 
 test('scheduled feeding recomputes each session and preserves its daily reference', function () {
+    config(['iot.enabled' => true]);
     $coop = Coop::factory()->create([
         'node_id' => 'esp32_001122334455',
         'population' => 50,
@@ -110,12 +111,15 @@ test('scheduled feeding recomputes each session and preserves its daily referenc
             'sampled_at' => $morning->getTimestamp(), 'suhu' => 30, 'rh' => 70, 'berat_gram' => 2090,
         ], JSON_THROW_ON_ERROR),
     ];
-    $mqtt->receive($message);
-    $mqtt->receive($message);
+    $sample = $mqtt->receive($message);
+    $command = $schedule->prepareFromTelemetry($sample, $morning);
+    expect($mqtt->receive($message))->toBeNull();
     $this->assertDatabaseCount('sensor_logs', 1);
     $schedule->prepare($morning);
     $schedule->prepare($morning);
     $this->assertDatabaseCount('feed_commands', 1);
+    expect($command->timing['trigger'])->toBe('telemetry')
+        ->and($command->timing['telemetry_received_at_ms'])->toBe((int) $morning->valueOf());
     $this->assertDatabaseHas('feed_commands', ['coop_id' => $device, 'target_grams' => 1595]);
     $this->assertDatabaseHas('daily_feed_targets', ['coop_id' => $device, 'age_days' => 21, 'grams_per_bird' => 95.7]);
 
@@ -127,7 +131,8 @@ test('scheduled feeding recomputes each session and preserves its daily referenc
         'device_id' => $device, 'boot_id' => '1234abcd', 'seq' => 2,
         'sampled_at' => $evening->getTimestamp(), 'suhu' => 27, 'rh' => 85, 'berat_gram' => null,
     ], JSON_THROW_ON_ERROR);
-    $mqtt->receive($message);
+    $sample = $mqtt->receive($message);
+    $schedule->prepareFromTelemetry($sample, $evening);
     $schedule->prepare($evening);
     $this->assertDatabaseCount('feed_commands', 2);
     $this->assertDatabaseHas('feed_commands', ['coop_id' => $device, 'target_grams' => 1866.7]);
