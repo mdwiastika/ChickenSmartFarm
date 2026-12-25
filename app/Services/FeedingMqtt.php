@@ -317,7 +317,7 @@ class FeedingMqtt
         if (DeviceStatusLog::where('coop_id', $coop->node_id)->where('last_seen', '>=', $seenAt)->exists()) {
             return 'duplicate';
         }
-        if ($settings !== null && ! $this->recordHeartbeatSettings($coop, $data['settings_revision'], $settings, $seenAt->getTimestamp())) {
+        if ($settings !== null && ! $this->recordHeartbeatSettings($coop, $data['settings_revision'], $settings, $seenAt->getTimestamp(), array_key_exists('close_lead_ranges', $data['settings']))) {
             return 'invalid';
         }
         $health = $heartbeat['health'] ?? [];
@@ -429,7 +429,7 @@ class FeedingMqtt
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array<string, int>|null
+     * @return array<string, int|list<array{min_grams: int, lead_grams: int}>>|null
      */
     private function reportedSettings(array $data): ?array
     {
@@ -443,8 +443,8 @@ class FeedingMqtt
         return $validator->fails() ? null : FeederSettings::integers($validator->validated());
     }
 
-    /** @param array<string, int> $settings */
-    private function recordHeartbeatSettings(Coop $coop, int $revision, array $settings, int $reportedAt): bool
+    /** @param array<string, int|list<array{min_grams: int, lead_grams: int}>> $settings */
+    private function recordHeartbeatSettings(Coop $coop, int $revision, array $settings, int $reportedAt, bool $supportsRanges): bool
     {
         if ($revision < ($coop->device_settings['revision'] ?? 0)) {
             return true;
@@ -456,7 +456,7 @@ class FeedingMqtt
             return false;
         }
 
-        $recorded = $this->rememberSettings($coop, $revision, $settings, $reportedAt);
+        $recorded = $this->rememberSettings($coop, $revision, $settings, $reportedAt, $supportsRanges);
         if ($recorded && $command !== null && in_array($command->status, ['dispatching', 'sent', 'accepted', 'unconfirmed'], true)) {
             $command->update([
                 'status' => 'completed',
@@ -474,8 +474,8 @@ class FeedingMqtt
         return $recorded;
     }
 
-    /** @param array<string, int> $settings */
-    private function rememberSettings(Coop $coop, int $revision, array $settings, int $reportedAt): bool
+    /** @param array<string, int|list<array{min_grams: int, lead_grams: int}>> $settings */
+    private function rememberSettings(Coop $coop, int $revision, array $settings, int $reportedAt, ?bool $supportsRanges = null): bool
     {
         $previous = $coop->device_settings;
         $previousRevision = $previous['revision'] ?? 0;
@@ -485,6 +485,7 @@ class FeedingMqtt
 
         $coop->forceFill(['device_settings' => [
             'values' => $settings,
+            'supports_close_lead_ranges' => $supportsRanges ?? $previous['supports_close_lead_ranges'] ?? false,
             'revision' => $revision,
             'reported_at' => max($reportedAt, $previous['reported_at'] ?? 0),
         ]])->save();

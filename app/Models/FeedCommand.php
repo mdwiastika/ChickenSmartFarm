@@ -18,7 +18,9 @@ class FeedCommand extends Model
 
     public const FEED_RESULT_GRACE_SECONDS = 65;
 
-    public const FIRMWARE_RESULT_GRACE_SECONDS = 180;
+    public const FIRMWARE_COMMAND_TIMEOUT_SECONDS = 30;
+
+    public const FIRMWARE_RESULT_GRACE_SECONDS = 420;
 
     public const ACTIVE_STATUSES = ['queued', 'dispatching', 'sent', 'accepted'];
 

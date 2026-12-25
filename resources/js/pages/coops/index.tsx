@@ -35,6 +35,7 @@ interface CoopInfo {
     tare_url: string | null;
     device_settings_url: string | null;
     device_settings: DeviceSettings | null;
+    supports_close_lead_ranges: boolean;
     device_settings_online: boolean;
     latest_settings_command: CommandStatus | null;
     is_esp32: boolean;
@@ -60,6 +61,7 @@ interface DeviceSettings {
     servo_open_deg: number;
     servo_closed_deg: number;
     close_lead_grams: number;
+    close_lead_ranges?: { min_grams: number; lead_grams: number }[];
     tolerance_grams: number;
     max_open_seconds: number;
 }
@@ -126,7 +128,7 @@ const pendingStatuses = ['queued', 'dispatching', 'sent', 'accepted'];
 const deviceFields = [
     { key: 'servo_open_deg', label: 'Sudut buka (°)', min: 5, max: 180 },
     { key: 'servo_closed_deg', label: 'Sudut tutup (°)', min: 0, max: 175 },
-    { key: 'close_lead_grams', label: 'Kompensasi tutup (g)', min: 0, max: 30 },
+    { key: 'close_lead_grams', label: 'Kompensasi tutup tetap (g)', min: 0, max: 30 },
     { key: 'tolerance_grams', label: 'Toleransi target (g)', min: 1, max: 10 },
     { key: 'max_open_seconds', label: 'Batas waktu buka (detik)', min: 5, max: 60 },
 ] as const;
@@ -283,12 +285,24 @@ function FirmwareDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void
     );
 }
 
+const suggestedRanges = [
+    { min_grams: 1000, lead_grams: 17 },
+    { min_grams: 2501, lead_grams: 21 },
+    { min_grams: 3500, lead_grams: 25 },
+    { min_grams: 5000, lead_grams: 25 },
+];
+
+function rangeInputs(ranges: typeof suggestedRanges) {
+    return ranges.map((row) => ({ min_grams: String(row.min_grams), lead_grams: String(row.lead_grams) }));
+}
+
 function DeviceSettingsDialog({ coop, onClose }: { coop: CoopInfo; onClose: () => void }) {
     const active = coop.device_settings;
     const form = useForm({
         servo_open_deg: String(active?.servo_open_deg ?? ''),
         servo_closed_deg: String(active?.servo_closed_deg ?? ''),
         close_lead_grams: String(active?.close_lead_grams ?? ''),
+        close_lead_ranges: rangeInputs(active?.close_lead_ranges ?? []),
         tolerance_grams: String(active?.tolerance_grams ?? ''),
         max_open_seconds: String(active?.max_open_seconds ?? ''),
         hopper_empty: false,
@@ -297,6 +311,13 @@ function DeviceSettingsDialog({ coop, onClose }: { coop: CoopInfo; onClose: () =
     const available = active !== null && coop.device_settings_online;
     const closedAngleChanged = active !== null && Number(form.data.servo_closed_deg) !== active.servo_closed_deg;
     const requestError = (form.errors as typeof form.errors & { settings?: string }).settings ?? form.errors.hopper_empty;
+    const ranges = form.data.close_lead_ranges;
+    const lastMinimum = Number(ranges.at(-1)?.min_grams ?? 0);
+
+    function updateRange(index: number, key: 'min_grams' | 'lead_grams', value: string) {
+        form.setData('close_lead_ranges', ranges.map((row, i) => i === index ? { ...row, [key]: value } : row));
+        form.clearErrors('close_lead_ranges', `close_lead_ranges.${index}.${key}`);
+    }
 
     function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -354,6 +375,107 @@ function DeviceSettingsDialog({ coop, onClose }: { coop: CoopInfo; onClose: () =
                                         </div>
                                     ))}
                                 </fieldset>
+                                {coop.supports_close_lead_ranges ? (
+                                    <fieldset className="min-w-0 space-y-3 border-t pt-4" disabled={!available || pending || form.processing}>
+                                        <Label className="flex items-center gap-2">
+                                            <input
+                                                type="checkbox"
+                                                className="size-4 shrink-0"
+                                                checked={ranges.length > 0}
+                                                onChange={(event) => {
+                                                    form.clearErrors();
+                                                    form.setData('close_lead_ranges', event.target.checked
+                                                        ? rangeInputs(active.close_lead_ranges ?? suggestedRanges)
+                                                        : []);
+                                                }}
+                                            />
+                                            Kompensasi tutup berdasarkan berat
+                                        </Label>
+                                        {ranges.length > 0 && (
+                                            <>
+                                                <p className="text-xs text-muted-foreground">
+                                                    ESP32 menimbang isi hopper sebelum membuka katup dan membulatkan ke gram terdekat.
+                                                    Di bawah batas pertama, kompensasi tetap berlaku. Batas terakhir berlaku sampai 10 kg.
+                                                </p>
+                                                {ranges.map((range, index) => {
+                                                    const minimum = Number(range.min_grams);
+                                                    const maximum = index + 1 < ranges.length ? Number(ranges[index + 1].min_grams) - 1 : 10000;
+                                                    const startError = form.errors[`close_lead_ranges.${index}.min_grams`];
+                                                    const leadError = form.errors[`close_lead_ranges.${index}.lead_grams`];
+
+                                                    return (
+                                                        <div key={index} className="space-y-2 rounded-lg border p-3">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-sm font-medium">
+                                                                    {range.min_grams !== '' && minimum >= 0 && maximum >= minimum
+                                                                        ? `${(minimum / 1000).toLocaleString('id-ID')}–${(maximum / 1000).toLocaleString('id-ID')} kg`
+                                                                        : 'Periksa batas berat'}
+                                                                </span>
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="ghost"
+                                                                    aria-label={`Hapus rentang ${index + 1}`}
+                                                                    onClick={() => {
+                                                                        form.clearErrors();
+                                                                        form.setData('close_lead_ranges', ranges.filter((_, i) => i !== index));
+                                                                    }}
+                                                                >
+                                                                    Hapus
+                                                                </Button>
+                                                            </div>
+                                                            <div className="grid grid-cols-2 gap-3">
+                                                                <div className="min-w-0 space-y-1.5">
+                                                                    <Label htmlFor={`min-grams-${index}`}>Mulai (g)</Label>
+                                                                    <Input
+                                                                        id={`min-grams-${index}`}
+                                                                        type="number" inputMode="numeric" step="1" required
+                                                                        min={index === 0 ? 0 : Number(ranges[index - 1].min_grams) + 1}
+                                                                        max={9999}
+                                                                        value={range.min_grams}
+                                                                        aria-invalid={Boolean(startError)}
+                                                                        onChange={(event) => updateRange(index, 'min_grams', event.target.value)}
+                                                                    />
+                                                                </div>
+                                                                <div className="min-w-0 space-y-1.5">
+                                                                    <Label htmlFor={`lead-grams-${index}`}>Kompensasi (g)</Label>
+                                                                    <Input
+                                                                        id={`lead-grams-${index}`}
+                                                                        type="number" inputMode="numeric" step="1" required min={0} max={30}
+                                                                        value={range.lead_grams}
+                                                                        aria-invalid={Boolean(leadError)}
+                                                                        onChange={(event) => updateRange(index, 'lead_grams', event.target.value)}
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                            {(startError || leadError) && <p role="alert" className="text-xs text-destructive">{startError ?? leadError}</p>}
+                                                        </div>
+                                                    );
+                                                })}
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    className="w-full"
+                                                    disabled={ranges.length >= 8 || lastMinimum >= 9999}
+                                                    onClick={() => form.setData('close_lead_ranges', [...ranges, {
+                                                        min_grams: String(Math.min(9999, lastMinimum + 1000)),
+                                                        lead_grams: ranges[ranges.length - 1].lead_grams,
+                                                    }])}
+                                                >
+                                                    <Plus /> Tambah rentang
+                                                </Button>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Maksimal 8 rentang. Uji saran 21 g untuk 2,501–3,499 kg dan 25 g untuk 5–10 kg sebelum mengandalkannya.
+                                                </p>
+                                            </>
+                                        )}
+                                        {form.errors.close_lead_ranges && <p role="alert" className="text-xs text-destructive">{form.errors.close_lead_ranges}</p>}
+                                    </fieldset>
+                                ) : (
+                                    <p className="text-xs text-muted-foreground">
+                                        Kompensasi berdasarkan berat tersedia setelah ESP32 melaporkan setelan firmware v6 atau lebih baru.
+                                    </p>
+                                )}
                                 {closedAngleChanged && (
                                     <Label className="items-start">
                                         <input
@@ -706,7 +828,7 @@ export default function CoopsIndex({ coops, feedingTimezone, filters, success }:
 
             {settingsCoop && (
                 <DeviceSettingsDialog
-                    key={`${settingsCoop.node_id}-${settingsCoop.device_settings !== null}`}
+                    key={`${settingsCoop.node_id}-${settingsCoop.device_settings !== null}-${settingsCoop.supports_close_lead_ranges}`}
                     coop={settingsCoop}
                     onClose={() => setSettingsNodeId(null)}
                 />

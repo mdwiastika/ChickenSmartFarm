@@ -63,6 +63,7 @@ class CoopController extends Controller
             'tare_url' => FeedingSchedule::isDeviceId($coop->node_id) ? route('coops.tare', $coop, absolute: false) : null,
             'device_settings_url' => FeedingSchedule::isDeviceId($coop->node_id) ? route('coops.device-settings', $coop, absolute: false) : null,
             'device_settings' => $coop->device_settings['values'] ?? null,
+            'supports_close_lead_ranges' => $coop->device_settings['supports_close_lead_ranges'] ?? false,
             'device_settings_online' => FeederSettings::recentlyReported($coop, $now),
             'latest_settings_command' => $settingsCommands->get($coop->node_id)?->only(['id', 'display_status', 'result']),
             'is_esp32' => FeedingSchedule::isDeviceId($coop->node_id),
@@ -99,7 +100,11 @@ class CoopController extends Controller
     {
         abort_unless($request->user()->coops()->whereKey($coop->node_id)->exists(), 404);
         $request->validate(['hopper_empty' => ['sometimes', 'boolean']]);
-        $settings = FeederSettings::integers(FeederSettings::validator($request->all())->validate());
+        $validated = FeederSettings::validator($request->all())->validate();
+        if (isset($coop->device_settings['values']['close_lead_ranges']) && ! array_key_exists('close_lead_ranges', $validated)) {
+            throw ValidationException::withMessages(['settings' => 'Muat ulang halaman untuk mengatur rentang berat yang aktif.']);
+        }
+        $settings = FeederSettings::integers($validated);
 
         try {
             $feeding->configureDevice($coop, $settings, $request->boolean('hopper_empty'), CarbonImmutable::now('UTC'));

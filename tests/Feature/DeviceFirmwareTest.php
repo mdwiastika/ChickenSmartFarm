@@ -66,7 +66,7 @@ test('the download requires a valid temporary link and an active firmware comman
     $command->update(['status' => 'completed']);
     $this->get($link)->assertNotFound();
     $command->update(['status' => 'accepted']);
-    $this->travel(211)->seconds();
+    $this->travel(FeedCommand::FIRMWARE_COMMAND_TIMEOUT_SECONDS + FeedCommand::FIRMWARE_RESULT_GRACE_SECONDS + 1)->seconds();
     $this->get($link)->assertForbidden();
 });
 
@@ -75,7 +75,7 @@ test('firmware updates avoid feeding slots and preserve the confirmation window'
     receiveFirmwareMessage($this->coop, 'heartbeat', ['sampled_at' => $now->getTimestamp(), 'firmware_version' => 1]);
     DB::table('coop_feeding_schedules')->insert([
         'coop_id' => $this->coop->node_id,
-        'feed_time' => $now->setTimezone(config('iot.timezone'))->addMinutes(2)->format('H:i:s'),
+        'feed_time' => $now->setTimezone(config('iot.timezone'))->addMinutes(7)->format('H:i:s'),
     ]);
 
     $schedule = app(FeedingSchedule::class);
@@ -84,13 +84,13 @@ test('firmware updates avoid feeding slots and preserve the confirmation window'
     $command = $schedule->updateFirmware($this->coop, 2, $now);
     $command->update(['status' => 'accepted']);
 
-    $this->travel(100)->seconds();
+    $this->travel(300)->seconds();
     $this->artisan('iot:tick')->assertSuccessful();
     expect($command->fresh()->display_status)->toBe('accepted')
         ->and(fn () => $schedule->manual($this->coop->node_id, 200, CarbonImmutable::now('UTC')))
         ->toThrow(InvalidArgumentException::class, 'perintah aktif');
 
-    $this->travel(120)->seconds();
+    $this->travel(FeedCommand::FIRMWARE_COMMAND_TIMEOUT_SECONDS + FeedCommand::FIRMWARE_RESULT_GRACE_SECONDS - 300 + 1)->seconds();
     $this->artisan('iot:tick')->assertSuccessful();
     expect($command->fresh()->status)->toBe('unconfirmed');
 });

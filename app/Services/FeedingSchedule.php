@@ -173,7 +173,7 @@ class FeedingSchedule
         });
     }
 
-    /** @param array<string, int> $settings */
+    /** @param array<string, int|list<array{min_grams: int, lead_grams: int}>> $settings */
     public function configureDevice(Coop $coop, array $settings, bool $hopperEmpty, CarbonImmutable $now): FeedCommand
     {
         if (! self::isDeviceId($coop->node_id)) {
@@ -187,6 +187,9 @@ class FeedingSchedule
             }
             if ($this->isBusy($coop, $now)) {
                 throw new InvalidArgumentException('Tunggu perintah aktif selesai sebelum mengubah pengaturan alat.');
+            }
+            if (! empty($settings['close_lead_ranges']) && ! ($coop->device_settings['supports_close_lead_ranges'] ?? false)) {
+                throw new InvalidArgumentException('Pasang firmware v6 atau lebih baru dan tunggu laporan setelan ESP32.');
             }
             if ($settings['servo_closed_deg'] !== $coop->device_settings['values']['servo_closed_deg'] && ! $hopperEmpty) {
                 throw ValidationException::withMessages(['hopper_empty' => 'Kosongkan hopper sebelum mengubah sudut tutup.']);
@@ -225,7 +228,8 @@ class FeedingSchedule
             }
 
             $local = $now->setTimezone(config('iot.timezone'));
-            $nearbyTimes = array_map(fn (int $minutes) => $local->addMinutes($minutes)->format('H:i'), range(-1, 4));
+            $updateMinutes = (int) ceil((FeedCommand::FIRMWARE_COMMAND_TIMEOUT_SECONDS + FeedCommand::FIRMWARE_RESULT_GRACE_SECONDS) / 60);
+            $nearbyTimes = array_map(fn (int $minutes) => $local->addMinutes($minutes)->format('H:i'), range(-1, $updateMinutes));
             $scheduled = DB::table('coop_feeding_schedules')->where('coop_id', $coop->node_id)->pluck('feed_time')
                 ->contains(fn (string $time) => in_array(substr($time, 0, 5), $nearbyTimes, true));
             if ($scheduled) {
@@ -235,7 +239,7 @@ class FeedingSchedule
             return FeedCommand::create([
                 'coop_id' => $coop->node_id,
                 'operation' => FeedCommand::FIRMWARE,
-                'expires_at' => $now->addSeconds(30),
+                'expires_at' => $now->addSeconds(FeedCommand::FIRMWARE_COMMAND_TIMEOUT_SECONDS),
                 'target_grams' => 0,
                 'status' => 'queued',
                 'parameters' => FeederFirmware::image($coop->node_id, $version),
